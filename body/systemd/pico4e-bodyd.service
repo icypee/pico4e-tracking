@@ -1,0 +1,17 @@
+[Unit]
+Description=PICO Motion Tracker (Swift 2.0) body tracking daemon for SteamVR FBT
+After=pico4-session.service pico4e-eyefaced.service
+Wants=pico4-session.service
+# pico4e-slimed turns the trackers' IR LEDs off, and Swift needs to see them.
+Conflicts=pico4e-slimed.service
+
+[Service]
+Type=simple
+ExecStart=/var/lib/pico4e/pico4e-bodyd
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=6
+
+[Install]
+WantedBy=multi-user.target

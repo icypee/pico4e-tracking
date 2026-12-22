@@ -1,0 +1,1359 @@
+From: PICO 4 Enterprise Eye/Mouth Tracking Port <noreply@local>
+Subject: [PATCH 2/2] arm64: dts: pico4e: add OV680 eye/mouth camera, eye-safe
+ AW21009/AW210XX IR LEDs (live PICO OS verified), and LPDDR5 OPP table
+
+Verified against live PICO OS 5.13.7 (b9665) on PICO 4 Enterprise A8E40:
+- AW21009 on i2c17 (0x20), enable GPIO 55, shared 1.8V GPIO 58
+- Exact 14-write init (0x70=0x00, 0x20=0x01, 0x58=0xFF, 0x60=0x03, 0x61=0x02,
+  BR0..BR8 0x21..0x29=0xFF), zone currents SL0..SL2=40 (mouth/face, cap 102),
+  SL3..SL8=10 (eyes A/B, cap 32), latch UPDATE 0x45=0x00
+- OV680 on cci1_i2c1 (0x35), CSIPHY 2 -> vfe_lite3, MCLK6 19.2 MHz (GPIO 100)
+- LPDDR5 GPU OPP interconnect votes in sm8250-pico4-phoenix-ddr5.dtsi
+---
+ .../boot/dts/qcom/sm8250-pico4-phoenix-ddr5.dtsi   |  35 ++
+ arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix.dts  | 100 ++++
+ arch/arm64/configs/pico4.config                    |   3 +
+ drivers/leds/Kconfig                               |   7 +
+ drivers/leds/Makefile                              |   1 +
+ drivers/leds/leds-pico4e-aw210xx.c                 | 451 +++++++++++++++
+ drivers/media/i2c/Kconfig                          |  12 +
+ drivers/media/i2c/Makefile                         |   1 +
+ drivers/media/i2c/pico4e-ov680.c                   | 603 +++++++++++++++++++++
+ 9 files changed, 1213 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix-ddr5.dtsi b/arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix-ddr5.dtsi
+new file mode 100644
+index 000000000..7759ad318
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix-ddr5.dtsi
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * LPDDR5 (ddr_device_type 8) GPU interconnect bandwidth votes for PICO 4 Pro and
++ * LPDDR5 PICO 4 Enterprise units, taken verbatim from stock PICO OS 5.13.8
++ * boot_dtb_03 (qcom,gpu-bus-table-1 / qcom,bus-freq-ddr8):
++ *   level 11 -> 10,687,500 kBps (670 MHz, 587 MHz)
++ *   level  8 ->  6,074,218 kBps (525 MHz, 490 MHz, 441.6 MHz, 400 MHz)
++ *   level  3 ->  1,761,718 kBps (305 MHz)
++ *
++ * Include this at the end of sm8250-pico4-phoenix.dts (or compile a dedicated
++ * sm8250-pico4-phoenix-ddr5.dtb) for LPDDR5 units.
++ */
++&gpu_opp_table {
++	opp-670000000 {
++		opp-peak-kBps = <10687500>;	/* ddr8 bus level 11 */
++	};
++	opp-587000000 {
++		opp-peak-kBps = <10687500>;	/* ddr8 bus level 11 */
++	};
++	opp-525000000 {
++		opp-peak-kBps = <6074218>;	/* ddr8 bus level 8 */
++	};
++	opp-490000000 {
++		opp-peak-kBps = <6074218>;	/* ddr8 bus level 8 */
++	};
++	opp-441600000 {
++		opp-peak-kBps = <6074218>;	/* ddr8 bus level 8 */
++	};
++	opp-400000000 {
++		opp-peak-kBps = <6074218>;	/* ddr8 bus level 8 */
++	};
++	opp-305000000 {
++		opp-peak-kBps = <1761718>;	/* ddr8 bus level 3 */
++	};
++};
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix.dts b/arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix.dts
+index e216127bd..d6dbf0e29 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-pico4-phoenix.dts
+@@ -319,6 +319,14 @@ vreg_l14a_1p8: ldo14 {
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 		};
+ 
++		/* PICO 4 Pro / Enterprise OV680 ET/FT camera VIO (stock pm8150_l15). */
++		vreg_l15a_1p8: ldo15 {
++			regulator-name = "vreg_l15a_1p8";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
+ 		/* UFS 3.1 VCC: the stock driver asks for 2.504-2.95 V. */
+ 		vreg_l17a_2p5: ldo17 {
+ 			regulator-name = "vreg_l17a_2p5";
+@@ -347,6 +355,14 @@ vreg_l2c_1p08: ldo2 {
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 		};
+ 
++		/* PICO 4 Pro / Enterprise OV680 ET/FT camera VDIG (stock pm8150a_l3, 1.20 V). */
++		vreg_l3c_1p2: ldo3 {
++			regulator-name = "vreg_l3c_1p2";
++			regulator-min-microvolt = <1200000>;
++			regulator-max-microvolt = <1200000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
+ 		/*
+ 		 * The GD32 MCU's supply at the stock initial 3.0 V: the stock tree gives it to the
+ 		 * MCU's UART, which keeps it on. The MCU drives the backlight, the fan and the
+@@ -1153,6 +1169,20 @@ cam_reset: cam-reset-regulator {
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&cam_reset_default>;
+ 	};
++
++	/*
++	 * Shared 1.8 V enable line (GPIO 58) used by both the OV680 ET/FT aggregator
++	 * (CAM_VIO / gpio-custom2) and the AW210XX IR LED driver (enable-gpio-1V8).
++	 */
++	etft_1v8: etft-1v8-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "etft_1v8";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		gpio = <&tlmm 58 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <2000>;
++	};
+ };
+ 
+ &tlmm {
+@@ -1205,6 +1235,13 @@ cam_mclk5_default: cam-mclk5-default-state {
+ 		drive-strength = <16>;
+ 		bias-disable;
+ 	};
++
++	cam_mclk6_default: cam-mclk6-default-state {
++		pins = "gpio100";
++		function = "cam_mclk";
++		drive-strength = <16>;
++		bias-disable;
++	};
+ };
+ 
+ &camss {
+@@ -1228,6 +1265,15 @@ csiphy1_ep: endpoint {
+ 			};
+ 		};
+ 
++		/* PICO 4 Pro / Enterprise OV680 ET/FT aggregator: two lanes, into fourth IFE-lite (vfe_lite3). */
++		port@2 {
++			csiphy2_ep: endpoint {
++				clock-lanes = <7>;
++				data-lanes = <0 1>;
++				remote-endpoint = <&ov680_ep>;
++			};
++		};
++
+ 		port@3 {
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+@@ -1310,6 +1356,59 @@ &cci1 {
+ 	status = "okay";
+ };
+ 
++/*
++ * PICO 4 Pro / Enterprise OV680 eye + mouth tracking aggregator (stock cam-sensor5):
++ * CCI 1 master 1, 7-bit addr 0x35 (8-bit 0x6a), MCLK 6 at 19.2 MHz (GPIO 100),
++ * 2 lanes on CSIPHY 2, VIO from L15A (1.8V), VDIG from L3C (1.2V), BOB, shared
++ * 1.8V GPIO 58 (etft_1v8), reset GPIO 5, standby GPIO 37, flash/strobe GPIO 78.
++ */
++&cci1_i2c1 {
++	camera@35 {
++		compatible = "pico,phoenix-ov680";
++		reg = <0x35>;
++		clocks = <&camcc CAM_CC_MCLK6_CLK>;
++		clock-names = "xclk";
++		power-domains = <&camcc TITAN_TOP_GDSC>;
++		assigned-clocks = <&camcc CAM_CC_MCLK6_CLK>;
++		assigned-clock-rates = <19200000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_mclk6_default>;
++		vio-supply = <&vreg_l15a_1p8>;
++		vdig-supply = <&vreg_l3c_1p2>;
++		bob-supply = <&vreg_bob>;
++		vio-en-supply = <&etft_1v8>;
++		reset-gpios = <&tlmm 5 GPIO_ACTIVE_HIGH>;
++		standby-gpios = <&tlmm 37 GPIO_ACTIVE_HIGH>;
++		flash-gpios = <&tlmm 78 GPIO_ACTIVE_HIGH>;
++
++		port {
++			ov680_ep: endpoint {
++				data-lanes = <1 2>;
++				link-frequencies = /bits/ 64 <960000000>;
++				remote-endpoint = <&csiphy2_ep>;
++			};
++		};
++	};
++};
++
++/*
++ * PICO 4 Pro / Enterprise AW210XX IR LED driver (stock qupv3_se17_i2c, fragment@82):
++ * I2C bus 17 (GPIO 52/53), addr 0x20, enable GPIO 55, 1.8V enable GPIO 58 (etft_1v8),
++ * global_current hard-capped at stock 0x66 for eye safety.
++ */
++&i2c17 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	ir-leds@20 {
++		compatible = "pico,phoenix-aw210xx-ir";
++		reg = <0x20>;
++		enable-gpios = <&tlmm 55 GPIO_ACTIVE_HIGH>;
++		vio-supply = <&etft_1v8>;
++		pico,global-current = <0x66>;
++	};
++};
++
+ /*
+  * The four tracking cameras (OV7251), each on its stock MCLK and CSIPHY. Their control port belongs
+  * to the controller radio, which configures them and triggers each frame: PICO's stock kernel never
+@@ -1858,3 +1957,4 @@ &pm8150b_vbus {
+ 
+ /* The panels' command sequences, which the build copies from the stock board overlay. */
+ #include "sm8250-pico4-phoenix-panel.dtsi"
++
+diff --git a/arch/arm64/configs/pico4.config b/arch/arm64/configs/pico4.config
+index df4116229..5b0d022a7 100644
+--- a/arch/arm64/configs/pico4.config
++++ b/arch/arm64/configs/pico4.config
+@@ -28,6 +28,9 @@ CONFIG_REGULATOR_USERSPACE_CONSUMER=y
+ CONFIG_SM_CAMCC_8250=y
+ CONFIG_VIDEO_PICO4_OV7251=y
+ CONFIG_VIDEO_PICO4_IMX471=y
++CONFIG_VIDEO_PICO4E_OV680=y
++CONFIG_LEDS_PICO4E_AW210XX=y
++CONFIG_I2C_CHARDEV=y
+ CONFIG_DRM_PANEL_PICO4_LS026B3SA=y
+ 
+ # The USB gadget functions stage 1 and the installed system use: NCM network, a serial console
+diff --git a/drivers/leds/Kconfig b/drivers/leds/Kconfig
+index 9cb7c972f..17d1dc8ed 100644
+--- a/drivers/leds/Kconfig
++++ b/drivers/leds/Kconfig
+@@ -120,6 +120,13 @@ config LEDS_OSRAM_AMS_AS3668
+ 	  To compile this driver as a module, choose M here: the module
+ 	  will be called leds-as3668.
+ 
++config LEDS_PICO4E_AW210XX
++	tristate "Eye-safe Awinic AW210XX IR LED driver for PICO 4 Pro / Enterprise"
++	depends on LEDS_CLASS && I2C && OF
++	help
++	  Drives the PICO 4 Pro / Enterprise internal IR illumination LEDs on i2c17
++	  (0x20) with stock global current ceiling (0x66) and kernel watchdog shutoff.
++
+ config LEDS_AW200XX
+ 	tristate "LED support for Awinic AW20036/AW20054/AW20072/AW20108"
+ 	depends on LEDS_CLASS
+diff --git a/drivers/leds/Makefile b/drivers/leds/Makefile
+index c1b4965f7..614dfab9d 100644
+--- a/drivers/leds/Makefile
++++ b/drivers/leds/Makefile
+@@ -17,6 +17,7 @@ obj-$(CONFIG_LEDS_APU)			+= leds-apu.o
+ obj-$(CONFIG_LEDS_ARIEL)		+= leds-ariel.o
+ obj-$(CONFIG_LEDS_OSRAM_AMS_AS3668)	+= leds-as3668.o
+ obj-$(CONFIG_LEDS_AW200XX)		+= leds-aw200xx.o
++obj-$(CONFIG_LEDS_PICO4E_AW210XX)	+= leds-pico4e-aw210xx.o
+ obj-$(CONFIG_LEDS_AW2013)		+= leds-aw2013.o
+ obj-$(CONFIG_LEDS_BCM6328)		+= leds-bcm6328.o
+ obj-$(CONFIG_LEDS_BCM6358)		+= leds-bcm6358.o
+diff --git a/drivers/leds/leds-pico4e-aw210xx.c b/drivers/leds/leds-pico4e-aw210xx.c
+new file mode 100644
+index 000000000..3f5890605
+--- /dev/null
++++ b/drivers/leds/leds-pico4e-aw210xx.c
+@@ -0,0 +1,451 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Eye-safe Awinic AW21009 / AW210XX IR LED driver for the
++ * PICO 4 Pro / PICO 4 Enterprise (stock qupv3_se17_i2c, addr 0x20).
++ *
++ * Verified against live PICO OS 5.13.7 (b9665) on PICO 4 Enterprise A8E40
++ * (sysfs /sys/class/leds/aw210xx_led + PvrEyeCameraBase::writeLedNode()):
++ *   bus:             i2c17 (0x88c000, gpio52/53)
++ *   reg:             0x20
++ *   enable-gpio:     tlmm gpio55 (active high)
++ *   enable-gpio-1V8: tlmm gpio58 (shared regulator etft_1v8 with OV680 CAM_VIO)
++ *
++ * Exact stock AW21009 register sequence (9 channels):
++ *   Init:   0x70=0x00 (reset), 0x20=0x01 (GCR CHIPEN=1, 8-bit mode),
++ *           0x58=0xFF (GCCR), 0x60=0x03, 0x61=0x02,
++ *           0x21..0x29=0xFF (BR0..BR8 = 100% duty, stride 1)
++ *   Zones:  0x46..0x48 (SL0..SL2) = Mouth / Face IR LEDs (stock: 40 = 0x28)
++ *           0x49..0x4B (SL3..SL5) = Eye A IR LEDs        (stock: 10 = 0x0A)
++ *           0x4C..0x4E (SL6..SL8) = Eye B IR LEDs        (stock: 10 = 0x0A)
++ *   Latch:  0x45=0x00 (UPDATE)
++ *
++ * Eye-safety invariants enforced in kernel space:
++ *  1. Starts OFF (brightness=0, CHIPEN=0, enable-gpio=0) on boot.
++ *  2. Eye channels (SL3..SL8) default to stock 10 (0x0A) and are hard-capped
++ *     at <= 32 (0x20) in kernel space.
++ *  3. Face/mouth channels (SL0..SL2) default to stock 40 (0x28) and are
++ *     hard-capped at <= 102 (0x66) in kernel space.
++ *  4. Master brightness (0..255) scales the configured zone currents linearly
++ *     (brightness=255 -> 1.0x stock zone current; brightness=0 -> hardware off).
++ *  5. Watchdog timer automatically cuts power to the IR emitters if userspace
++ *     does not refresh brightness within `watchdog_ms` (default 5000 ms).
++ *  6. Immediate hardware shutoff on suspend, shutdown, and module removal.
++ */
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/leds.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/regulator/consumer.h>
++#include <linux/workqueue.h>
++
++#define AW210XX_REG_GCR		0x20
++#define AW210XX_REG_BR0		0x21	/* BR0..BR8 at 0x21..0x29 (stride 1 in 8-bit mode) */
++#define AW210XX_REG_UPDATE	0x45
++#define AW210XX_REG_SL0		0x46	/* SL0..SL2 face/mouth, SL3..SL5 eye A, SL6..SL8 eye B */
++#define AW210XX_REG_GCCR	0x58
++#define AW210XX_REG_CFG60	0x60
++#define AW210XX_REG_CFG61	0x61
++#define AW210XX_REG_RESET	0x70
++#define AW210XX_REG_VER		0x71
++
++#define AW210XX_NUM_CHANNELS	9
++#define AW210XX_FACE_CH_START	0
++#define AW210XX_FACE_CH_END	2
++#define AW210XX_EYE_CH_START	3
++#define AW210XX_EYE_CH_END	8
++
++#define AW210XX_STOCK_EYE_CUR	10	/* 0x0A: verified live PICO OS eye IR current */
++#define AW210XX_MAX_EYE_CUR	32	/* 0x20: hard kernel eye-safety ceiling */
++#define AW210XX_STOCK_FACE_CUR	40	/* 0x28: verified live PICO OS mouth/face IR current */
++#define AW210XX_MAX_FACE_CUR	102	/* 0x66: hard kernel mouth/face ceiling */
++
++#define AW210XX_DEFAULT_WD_MS	5000	/* Auto-shutoff if daemon dies without closing */
++#define AW210XX_MAX_WD_MS	30000
++
++struct pico4e_aw210xx {
++	struct i2c_client *client;
++	struct led_classdev cdev;
++	struct gpio_desc *enable_gpio;
++	struct regulator *vio;
++	struct mutex lock;
++	struct delayed_work watchdog_work;
++	u8 reg70_id;
++	u8 reg71_ver;
++	u8 eye_current;
++	u8 face_current;
++	u32 channel_mask;
++	u32 watchdog_ms;
++	bool powered;
++};
++
++static int aw210xx_write(struct pico4e_aw210xx *led, u8 reg, u8 val)
++{
++	return i2c_smbus_write_byte_data(led->client, reg, val);
++}
++
++static int aw210xx_read(struct pico4e_aw210xx *led, u8 reg, u8 *val)
++{
++	int ret = i2c_smbus_read_byte_data(led->client, reg);
++
++	if (ret < 0)
++		return ret;
++	*val = (u8)ret;
++	return 0;
++}
++
++static void aw210xx_hw_power_off_locked(struct pico4e_aw210xx *led)
++{
++	u8 ch;
++
++	if (!led->powered)
++		return;
++
++	for (ch = 0; ch < AW210XX_NUM_CHANNELS; ch++)
++		aw210xx_write(led, AW210XX_REG_SL0 + ch, 0x00);
++	aw210xx_write(led, AW210XX_REG_UPDATE, 0x00);
++	aw210xx_write(led, AW210XX_REG_GCR, 0x00);
++	gpiod_set_value_cansleep(led->enable_gpio, 0);
++	regulator_disable(led->vio);
++	led->powered = false;
++}
++
++static int aw210xx_hw_power_on_locked(struct pico4e_aw210xx *led)
++{
++	int ret;
++	u8 ch, gcr = 0;
++
++	if (led->powered)
++		return 0;
++
++	ret = regulator_enable(led->vio);
++	if (ret)
++		return ret;
++	usleep_range(2000, 3000);
++
++	gpiod_set_value_cansleep(led->enable_gpio, 1);
++	usleep_range(2000, 3000);
++
++	/* Verify chip ACKs on I2C (NACKs cleanly on base PICO 4) */
++	ret = aw210xx_read(led, AW210XX_REG_GCR, &gcr);
++	if (ret)
++		goto err_off;
++
++	aw210xx_read(led, AW210XX_REG_RESET, &led->reg70_id);
++	aw210xx_read(led, AW210XX_REG_VER, &led->reg71_ver);
++
++	/* Verbatim 14-write stock PICO OS init sequence, keeping SL0..SL8 = 0 until set */
++	ret = aw210xx_write(led, AW210XX_REG_RESET, 0x00);
++	if (ret)
++		goto err_off;
++	usleep_range(2000, 3000);
++
++	ret = aw210xx_write(led, AW210XX_REG_GCR, 0x01);	/* CHIPEN=1, 8-bit mode */
++	if (ret)
++		goto err_off;
++	aw210xx_write(led, AW210XX_REG_GCCR, 0xff);
++	aw210xx_write(led, AW210XX_REG_CFG60, 0x03);
++	aw210xx_write(led, AW210XX_REG_CFG61, 0x02);
++
++	for (ch = 0; ch < AW210XX_NUM_CHANNELS; ch++) {
++		aw210xx_write(led, AW210XX_REG_BR0 + ch, 0xff);
++		aw210xx_write(led, AW210XX_REG_SL0 + ch, 0x00);
++	}
++	aw210xx_write(led, AW210XX_REG_UPDATE, 0x00);
++
++	led->powered = true;
++	return 0;
++
++err_off:
++	gpiod_set_value_cansleep(led->enable_gpio, 0);
++	regulator_disable(led->vio);
++	return ret;
++}
++
++static u8 aw210xx_scale_zone(u8 zone_cur, u8 master_brightness)
++{
++	u32 scaled;
++
++	if (!zone_cur || !master_brightness)
++		return 0;
++	scaled = ((u32)zone_cur * (u32)master_brightness + 127U) / 255U;
++	return scaled ? (u8)scaled : 1;
++}
++
++static int aw210xx_apply_brightness_locked(struct pico4e_aw210xx *led, enum led_brightness val)
++{
++	int ret;
++	u8 ch, eye_sl, face_sl;
++
++	if (val == LED_OFF) {
++		cancel_delayed_work(&led->watchdog_work);
++		aw210xx_hw_power_off_locked(led);
++		return 0;
++	}
++
++	ret = aw210xx_hw_power_on_locked(led);
++	if (ret)
++		return ret;
++
++	/* Enforce hard kernel eye-safety ceilings before every register update */
++	eye_sl = aw210xx_scale_zone(min_t(u8, led->eye_current, AW210XX_MAX_EYE_CUR), (u8)val);
++	face_sl = aw210xx_scale_zone(min_t(u8, led->face_current, AW210XX_MAX_FACE_CUR), (u8)val);
++
++	for (ch = 0; ch < AW210XX_NUM_CHANNELS; ch++) {
++		u8 cur = 0;
++
++		if (led->channel_mask & BIT(ch)) {
++			if (ch <= AW210XX_FACE_CH_END)
++				cur = face_sl;
++			else
++				cur = eye_sl;
++		}
++		aw210xx_write(led, AW210XX_REG_SL0 + ch, cur);
++	}
++	ret = aw210xx_write(led, AW210XX_REG_UPDATE, 0x00);
++	if (ret) {
++		aw210xx_hw_power_off_locked(led);
++		return ret;
++	}
++
++	if (led->watchdog_ms > 0)
++		mod_delayed_work(system_wq, &led->watchdog_work,
++				 msecs_to_jiffies(led->watchdog_ms));
++	return 0;
++}
++
++static void aw210xx_watchdog_fn(struct work_struct *work)
++{
++	struct pico4e_aw210xx *led = container_of(work, struct pico4e_aw210xx, watchdog_work.work);
++
++	mutex_lock(&led->lock);
++	if (led->powered) {
++		dev_warn(&led->client->dev,
++			 "IR emitter watchdog expired (%u ms without heartbeat) — shutting off\n",
++			 led->watchdog_ms);
++		aw210xx_hw_power_off_locked(led);
++		led->cdev.brightness = LED_OFF;
++	}
++	mutex_unlock(&led->lock);
++}
++
++static int aw210xx_brightness_set_blocking(struct led_classdev *cdev, enum led_brightness val)
++{
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++	int ret;
++
++	mutex_lock(&led->lock);
++	ret = aw210xx_apply_brightness_locked(led, val);
++	mutex_unlock(&led->lock);
++	return ret;
++}
++
++static ssize_t channel_mask_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++
++	return sysfs_emit(buf, "0x%x\n", led->channel_mask);
++}
++
++static ssize_t channel_mask_store(struct device *dev, struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++	u32 mask;
++
++	if (kstrtou32(buf, 0, &mask))
++		return -EINVAL;
++	mutex_lock(&led->lock);
++	led->channel_mask = mask & 0x1ff;
++	if (led->powered)
++		aw210xx_apply_brightness_locked(led, led->cdev.brightness);
++	mutex_unlock(&led->lock);
++	return count;
++}
++static DEVICE_ATTR_RW(channel_mask);
++
++static ssize_t eye_current_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++
++	return sysfs_emit(buf, "%u (stock=%u hard_max=%u)\n",
++			  led->eye_current, AW210XX_STOCK_EYE_CUR, AW210XX_MAX_EYE_CUR);
++}
++
++static ssize_t eye_current_store(struct device *dev, struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++	u32 val;
++
++	if (kstrtou32(buf, 0, &val) || val > AW210XX_MAX_EYE_CUR)
++		return -EINVAL;
++	mutex_lock(&led->lock);
++	led->eye_current = (u8)val;
++	if (led->powered)
++		aw210xx_apply_brightness_locked(led, led->cdev.brightness);
++	mutex_unlock(&led->lock);
++	return count;
++}
++static DEVICE_ATTR_RW(eye_current);
++
++static ssize_t face_current_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++
++	return sysfs_emit(buf, "%u (stock=%u hard_max=%u)\n",
++			  led->face_current, AW210XX_STOCK_FACE_CUR, AW210XX_MAX_FACE_CUR);
++}
++
++static ssize_t face_current_store(struct device *dev, struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++	u32 val;
++
++	if (kstrtou32(buf, 0, &val) || val > AW210XX_MAX_FACE_CUR)
++		return -EINVAL;
++	mutex_lock(&led->lock);
++	led->face_current = (u8)val;
++	if (led->powered)
++		aw210xx_apply_brightness_locked(led, led->cdev.brightness);
++	mutex_unlock(&led->lock);
++	return count;
++}
++static DEVICE_ATTR_RW(face_current);
++
++static ssize_t watchdog_ms_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++
++	return sysfs_emit(buf, "%u\n", led->watchdog_ms);
++}
++
++static ssize_t watchdog_ms_store(struct device *dev, struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct pico4e_aw210xx *led = container_of(cdev, struct pico4e_aw210xx, cdev);
++	u32 ms;
++
++	if (kstrtou32(buf, 0, &ms) || ms < 500 || ms > AW210XX_MAX_WD_MS)
++		return -EINVAL;
++	mutex_lock(&led->lock);
++	led->watchdog_ms = ms;
++	mutex_unlock(&led->lock);
++	return count;
++}
++static DEVICE_ATTR_RW(watchdog_ms);
++
++static struct attribute *pico4e_aw210xx_attrs[] = {
++	&dev_attr_channel_mask.attr,
++	&dev_attr_eye_current.attr,
++	&dev_attr_face_current.attr,
++	&dev_attr_watchdog_ms.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(pico4e_aw210xx);
++
++static int pico4e_aw210xx_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct pico4e_aw210xx *led;
++	int ret;
++
++	led = devm_kzalloc(dev, sizeof(*led), GFP_KERNEL);
++	if (!led)
++		return -ENOMEM;
++
++	led->client = client;
++	mutex_init(&led->lock);
++	INIT_DELAYED_WORK(&led->watchdog_work, aw210xx_watchdog_fn);
++
++	led->eye_current = AW210XX_STOCK_EYE_CUR;
++	led->face_current = AW210XX_STOCK_FACE_CUR;
++	led->channel_mask = 0x1ff; /* all 9 channels: bits 0..2 face/mouth, 3..5 eye A, 6..8 eye B */
++	led->watchdog_ms = AW210XX_DEFAULT_WD_MS;
++
++	led->enable_gpio = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
++	if (IS_ERR(led->enable_gpio))
++		return dev_err_probe(dev, PTR_ERR(led->enable_gpio), "no enable gpio\n");
++
++	led->vio = devm_regulator_get(dev, "vio");
++	if (IS_ERR(led->vio))
++		return dev_err_probe(dev, PTR_ERR(led->vio), "no vio supply\n");
++
++	/* Probe presence once briefly, then immediately power back off */
++	mutex_lock(&led->lock);
++	ret = aw210xx_hw_power_on_locked(led);
++	if (!ret)
++		aw210xx_hw_power_off_locked(led);
++	mutex_unlock(&led->lock);
++	if (ret) {
++		dev_info(dev, "no AW210XX IR LED controller detected (base PICO 4): %d\n", ret);
++		return 0; /* benign on original PICO 4 */
++	}
++
++	led->cdev.name = "pico4e:ir:eye";
++	led->cdev.max_brightness = 0xff;
++	led->cdev.brightness = LED_OFF;
++	led->cdev.brightness_set_blocking = aw210xx_brightness_set_blocking;
++	led->cdev.groups = pico4e_aw210xx_groups;
++	led->cdev.flags = LED_CORE_SUSPENDRESUME;
++
++	i2c_set_clientdata(client, led);
++	ret = devm_led_classdev_register(dev, &led->cdev);
++	if (ret)
++		return ret;
++
++	dev_info(dev, "registered AW21009 IR LEDs (r70=0x%02x r71=0x%02x, eye=%u/%u face=%u/%u, wd=%ums)\n",
++		 led->reg70_id, led->reg71_ver,
++		 led->eye_current, AW210XX_MAX_EYE_CUR,
++		 led->face_current, AW210XX_MAX_FACE_CUR,
++		 led->watchdog_ms);
++	return 0;
++}
++
++static void pico4e_aw210xx_remove(struct i2c_client *client)
++{
++	struct pico4e_aw210xx *led = i2c_get_clientdata(client);
++
++	if (!led)
++		return;
++	cancel_delayed_work_sync(&led->watchdog_work);
++	mutex_lock(&led->lock);
++	aw210xx_hw_power_off_locked(led);
++	mutex_unlock(&led->lock);
++}
++
++static void pico4e_aw210xx_shutdown(struct i2c_client *client)
++{
++	pico4e_aw210xx_remove(client);
++}
++
++static const struct of_device_id pico4e_aw210xx_of_match[] = {
++	{ .compatible = "pico,phoenix-aw210xx-ir" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pico4e_aw210xx_of_match);
++
++static struct i2c_driver pico4e_aw210xx_driver = {
++	.probe = pico4e_aw210xx_probe,
++	.remove = pico4e_aw210xx_remove,
++	.shutdown = pico4e_aw210xx_shutdown,
++	.driver = {
++		.name = "pico4e-aw210xx-ir",
++		.of_match_table = pico4e_aw210xx_of_match,
++	},
++};
++module_i2c_driver(pico4e_aw210xx_driver);
++
++MODULE_DESCRIPTION("Eye-safe AW21009/AW210XX IR LED driver for PICO 4 Pro / Enterprise");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 05e8c772a..144f580cd 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -707,6 +707,18 @@ config VIDEO_PICO4_IMX471
+ 	  The PICO 4's IMX471 RGB camera, in the one mode PICO OS's see-through
+ 	  uses: 2328x1748 RAW10 at 50 fps.
+ 
++config VIDEO_PICO4E_OV680
++	tristate "PICO 4 Pro / Enterprise eye and mouth tracking aggregator (OV680)"
++	depends on I2C && OF && COMMON_CLK && REGULATOR
++	select MEDIA_CONTROLLER
++	select VIDEO_V4L2_SUBDEV_API
++	select V4L2_FWNODE
++	select FW_LOADER
++	help
++	  The PICO 4 Pro and PICO 4 Enterprise OV680 aggregator on CCI 1 master 1 /
++	  CSIPHY 2, delivering 400x1600 stacked RAW8 frames from the internal OV6211
++	  eye and mouth cameras.
++
+ config VIDEO_OV7640
+ 	tristate "OmniVision OV7640 sensor support"
+ 	help
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index 64b78eb48..6e48e422f 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -118,6 +118,7 @@ obj-$(CONFIG_VIDEO_OV6710) += ov6710.o
+ obj-$(CONFIG_VIDEO_OV7251) += ov7251.o
+ obj-$(CONFIG_VIDEO_PICO4_OV7251) += pico4-ov7251.o
+ obj-$(CONFIG_VIDEO_PICO4_IMX471) += pico4-imx471.o
++obj-$(CONFIG_VIDEO_PICO4E_OV680) += pico4e-ov680.o
+ obj-$(CONFIG_VIDEO_OV7640) += ov7640.o
+ obj-$(CONFIG_VIDEO_OV7670) += ov7670.o
+ obj-$(CONFIG_VIDEO_OV772X) += ov772x.o
+diff --git a/drivers/media/i2c/pico4e-ov680.c b/drivers/media/i2c/pico4e-ov680.c
+new file mode 100644
+index 000000000..95ab382e3
+--- /dev/null
++++ b/drivers/media/i2c/pico4e-ov680.c
+@@ -0,0 +1,603 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The PICO 4 Pro / PICO 4 Enterprise eye and mouth tracking camera aggregator
++ * (OmniVision OV680 on CCI 1 master 1, two lanes of CSIPHY 2, stock cam-sensor5).
++ *
++ * The OV680 aggregates the headset's internal OV6211 IR cameras (left eye, right eye,
++ * and mouth/lower face) into a single vertically stacked 400x1600 RAW8 (Y8) stream
++ * (Mode 0 in com.qti.sensormodule.liteon_ov680.bin).
++ *
++ * Following pico4-imx471.c:
++ *  - Probe never touches the sensor over I2C so an original PICO 4 (which has no OV680)
++ *    still completes CAMSS's v4l2-async notifier without error.
++ *  - PICO's proprietary OV680 init/mode register tables stay out of the kernel and are
++ *    loaded via request_firmware() from qcom/sm8250/pico4/ov680-mode.bin, extracted
++ *    from the headset's own vendor image by tools/extract_etft_modes.py.
++ */
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/mod_devicetable.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <linux/unaligned.h>
++#include <media/media-entity.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-subdev.h>
++
++#define OV680_WIDTH		400
++#define OV680_HEIGHT		1600	/* 4x 400x400 stacked RAW8 tiles (Mode 0) */
++#define OV680_CODE		MEDIA_BUS_FMT_Y8_1X8
++#define OV680_MCLK_HZ		19200000
++#define OV680_PIXEL_RATE	480000000LL	/* opPixelClk = 480 MHz */
++#define OV680_LINK_FREQ		960000000LL	/* 480 MHz * 8 bpp / (2 lanes * 2 DDR) */
++
++#define OV680_REG_CHIP_ID	0x6000
++#define OV680_CHIP_ID		0x1e
++
++/* OV680 internal SCCB master bridge registers targeting broadcast OV6211 slave 0xe0 */
++#define OV680_SCCB_SLAVE	0x6b20
++#define OV680_SCCB_ADDR_H	0x6b21
++#define OV680_SCCB_ADDR_L	0x6b22
++#define OV680_SCCB_DATA		0x6b23
++#define OV680_SCCB_TRIG		0x6b24
++#define OV680_OV6211_BCAST	0xe0
++#define OV680_SCCB_COMMIT	0x10
++
++/* Custom V4L2 control: OV6211 IR LED hardware strobe trigger (0x3208 = 0xa1 / 0xa0) */
++#define V4L2_CID_PICO4E_STROBE	(V4L2_CID_USER_BASE | 0x1010)
++
++#define OV680_MODE_FIRMWARE	"qcom/sm8250/pico4/ov680-mode.bin"
++#define OV680_MODE_MAGIC	"OV680M1\0"
++#define OV680_MODE_HEADER	32
++#define OV680_MODE_WRITE	5	/* be16 reg, u8 val, le16 delay_ms */
++#define OV680_MODE_MAX_WRITES	8192
++
++struct ov680_fw_layout {
++	u32 init_cnt;
++	u32 mode0_cnt;
++	u32 stream_on_cnt;
++	u32 stream_off_cnt;
++	u32 strobe_on_cnt;
++	u32 strobe_off_cnt;
++};
++
++struct pico4e_ov680 {
++	struct device *dev;
++	struct i2c_client *client;
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++	struct v4l2_ctrl_handler ctrls;
++	struct v4l2_ctrl *exposure;
++	struct v4l2_ctrl *gain;
++	struct v4l2_ctrl *strobe;
++	struct clk *mclk;
++	struct regulator *vio;
++	struct regulator *vdig;
++	struct regulator *bob;
++	struct regulator *vio_en;	/* shared GPIO 58 (CAM_VIO / AW210XX 1V8) */
++	struct gpio_desc *reset;	/* GPIO 5 */
++	struct gpio_desc *standby;	/* GPIO 37 */
++	struct gpio_desc *flash;	/* GPIO 78 (CAM_FLASH / custom1) */
++	const struct firmware *fw;
++	struct ov680_fw_layout layout;
++	bool streaming;
++};
++
++static const s64 pico4e_ov680_link_freqs[] = { OV680_LINK_FREQ };
++
++static int pico4e_ov680_write(struct pico4e_ov680 *cam, u16 reg, u8 val)
++{
++	u8 buf[3] = { reg >> 8, reg & 0xff, val };
++	int ret = i2c_master_send(cam->client, buf, sizeof(buf));
++
++	return ret < 0 ? ret : ret == sizeof(buf) ? 0 : -EIO;
++}
++
++static int pico4e_ov680_read8(struct pico4e_ov680 *cam, u16 reg, u8 *val)
++{
++	u8 addr[2] = { reg >> 8, reg & 0xff };
++	struct i2c_msg msgs[] = {
++		{ .addr = cam->client->addr, .len = sizeof(addr), .buf = addr },
++		{ .addr = cam->client->addr, .flags = I2C_M_RD, .len = 1, .buf = val },
++	};
++	int ret = i2c_transfer(cam->client->adapter, msgs, ARRAY_SIZE(msgs));
++
++	return ret == ARRAY_SIZE(msgs) ? 0 : (ret < 0 ? ret : -EIO);
++}
++
++static int pico4e_ov680_write_sccb_bcast(struct pico4e_ov680 *cam, u16 sensor_reg, u8 val)
++{
++	int ret;
++
++	ret = pico4e_ov680_write(cam, OV680_SCCB_SLAVE, OV680_OV6211_BCAST);
++	if (ret)
++		return ret;
++	usleep_range(1000, 1500);
++	ret = pico4e_ov680_write(cam, OV680_SCCB_ADDR_H, sensor_reg >> 8);
++	if (ret)
++		return ret;
++	usleep_range(1000, 1500);
++	ret = pico4e_ov680_write(cam, OV680_SCCB_ADDR_L, sensor_reg & 0xff);
++	if (ret)
++		return ret;
++	usleep_range(1000, 1500);
++	ret = pico4e_ov680_write(cam, OV680_SCCB_DATA, val);
++	if (ret)
++		return ret;
++	usleep_range(1000, 1500);
++	ret = pico4e_ov680_write(cam, OV680_SCCB_TRIG, OV680_SCCB_COMMIT);
++	if (ret)
++		return ret;
++	usleep_range(1000, 1500);
++	return 0;
++}
++
++static int pico4e_ov680_run_table(struct pico4e_ov680 *cam, u32 start_idx, u32 count)
++{
++	const u8 *base = cam->fw->data + OV680_MODE_HEADER + (size_t)start_idx * OV680_MODE_WRITE;
++	u32 i;
++
++	for (i = 0; i < count; i++) {
++		const u8 *p = base + (size_t)i * OV680_MODE_WRITE;
++		u16 reg = get_unaligned_be16(p);
++		u8 val = p[2];
++		u16 dly_ms = get_unaligned_le16(p + 3);
++		int ret = pico4e_ov680_write(cam, reg, val);
++
++		if (ret) {
++			dev_err(cam->dev, "OV680 write failed at idx %u (0x%04x=0x%02x): %d\n",
++				start_idx + i, reg, val, ret);
++			return ret;
++		}
++		if (dly_ms)
++			usleep_range((unsigned long)dly_ms * 1000, (unsigned long)dly_ms * 1000 + 200);
++	}
++	return 0;
++}
++
++static int pico4e_ov680_load_fw(struct pico4e_ov680 *cam)
++{
++	const struct firmware *fw;
++	struct ov680_fw_layout l;
++	u64 total;
++	int ret;
++
++	if (cam->fw)
++		return 0;
++
++	ret = request_firmware(&fw, OV680_MODE_FIRMWARE, cam->dev);
++	if (ret) {
++		dev_err(cam->dev, "missing %s: %d\n", OV680_MODE_FIRMWARE, ret);
++		return ret;
++	}
++	if (fw->size < OV680_MODE_HEADER || memcmp(fw->data, OV680_MODE_MAGIC, 8)) {
++		dev_err(cam->dev, "%s: invalid header\n", OV680_MODE_FIRMWARE);
++		release_firmware(fw);
++		return -EINVAL;
++	}
++
++	l.init_cnt       = get_unaligned_le32(fw->data + 8);
++	l.mode0_cnt      = get_unaligned_le32(fw->data + 12);
++	l.stream_on_cnt  = get_unaligned_le32(fw->data + 16);
++	l.stream_off_cnt = get_unaligned_le32(fw->data + 20);
++	l.strobe_on_cnt  = get_unaligned_le32(fw->data + 24);
++	l.strobe_off_cnt = get_unaligned_le32(fw->data + 28);
++
++	total = (u64)l.init_cnt + l.mode0_cnt + l.stream_on_cnt +
++		l.stream_off_cnt + l.strobe_on_cnt + l.strobe_off_cnt;
++	if (!l.init_cnt || total > OV680_MODE_MAX_WRITES ||
++	    fw->size != OV680_MODE_HEADER + (size_t)total * OV680_MODE_WRITE) {
++		dev_err(cam->dev, "%s: invalid table size (total=%llu, size=%zu)\n",
++			OV680_MODE_FIRMWARE, total, fw->size);
++		release_firmware(fw);
++		return -EINVAL;
++	}
++
++	cam->layout = l;
++	cam->fw = fw;
++	return 0;
++}
++
++/*
++ * Stock powerUpSequence from com.qti.sensormodule.liteon_ov680.bin (node 4):
++ *   reset=0 (1ms) -> standby=1 (2ms) -> vio_en/custom2=1 (2ms) ->
++ *   vio=1.8V (1ms) -> vdig=1.2V (1ms) -> mclk6=19.2MHz (1ms) ->
++ *   reset=1 (1ms) -> flash/custom1=1 (100ms)
++ */
++static int pico4e_ov680_power_on(struct pico4e_ov680 *cam)
++{
++	int ret;
++
++	ret = pm_runtime_resume_and_get(cam->dev);
++	if (ret < 0)
++		return ret;
++
++	ret = regulator_enable(cam->bob);
++	if (ret)
++		goto err_pm;
++
++	gpiod_set_value_cansleep(cam->reset, 0);
++	usleep_range(1000, 1500);
++
++	gpiod_set_value_cansleep(cam->standby, 1);
++	usleep_range(2000, 2500);
++
++	ret = regulator_enable(cam->vio_en);
++	if (ret)
++		goto err_standby;
++	usleep_range(2000, 2500);
++
++	ret = regulator_enable(cam->vio);
++	if (ret)
++		goto err_vio_en;
++	usleep_range(1000, 1500);
++
++	ret = regulator_enable(cam->vdig);
++	if (ret)
++		goto err_vio;
++	usleep_range(1000, 1500);
++
++	ret = clk_set_rate(cam->mclk, OV680_MCLK_HZ);
++	if (ret)
++		goto err_vdig;
++	ret = clk_prepare_enable(cam->mclk);
++	if (ret)
++		goto err_vdig;
++	usleep_range(1000, 1500);
++
++	gpiod_set_value_cansleep(cam->reset, 1);
++	usleep_range(1000, 1500);
++
++	if (cam->flash)
++		gpiod_set_value_cansleep(cam->flash, 1);
++	msleep(100);
++
++	return 0;
++
++err_vdig:
++	regulator_disable(cam->vdig);
++err_vio:
++	regulator_disable(cam->vio);
++err_vio_en:
++	regulator_disable(cam->vio_en);
++err_standby:
++	gpiod_set_value_cansleep(cam->standby, 0);
++	regulator_disable(cam->bob);
++err_pm:
++	pm_runtime_put(cam->dev);
++	return ret;
++}
++
++static void pico4e_ov680_power_off(struct pico4e_ov680 *cam)
++{
++	gpiod_set_value_cansleep(cam->reset, 0);
++	usleep_range(1000, 1500);
++	gpiod_set_value_cansleep(cam->standby, 0);
++	if (cam->flash)
++		gpiod_set_value_cansleep(cam->flash, 0);
++	regulator_disable(cam->vio_en);
++	usleep_range(1000, 1500);
++	regulator_disable(cam->vio);
++	clk_disable_unprepare(cam->mclk);
++	usleep_range(1000, 1500);
++	regulator_disable(cam->vdig);
++	regulator_disable(cam->bob);
++	pm_runtime_put(cam->dev);
++}
++
++static int pico4e_ov680_start(struct pico4e_ov680 *cam)
++{
++	u8 id = 0;
++	u32 off = 0;
++	int ret;
++
++	ret = pico4e_ov680_read8(cam, OV680_REG_CHIP_ID, &id);
++	if (ret) {
++		dev_err(cam->dev, "no answer at 0x%02x (original PICO 4 without ET/FT?): %d\n",
++			cam->client->addr, ret);
++		return ret;
++	}
++	if (id != OV680_CHIP_ID) {
++		dev_err(cam->dev, "chip ID 0x%02x, expected OV680 (0x%02x)\n", id, OV680_CHIP_ID);
++		return -ENODEV;
++	}
++
++	/* 1. Run 3,683-write OV680 init sequence */
++	ret = pico4e_ov680_run_table(cam, off, cam->layout.init_cnt);
++	if (ret)
++		return ret;
++	off += cam->layout.init_cnt;
++
++	/* 2. Run Mode 0 (400x1600 RAW8) register table */
++	ret = pico4e_ov680_run_table(cam, off, cam->layout.mode0_cnt);
++	if (ret)
++		return ret;
++	off += cam->layout.mode0_cnt;
++
++	/* 3. Run streamOn table */
++	ret = pico4e_ov680_run_table(cam, off, cam->layout.stream_on_cnt);
++	if (ret)
++		return ret;
++
++	cam->streaming = true;
++	ret = v4l2_ctrl_handler_setup(&cam->ctrls);
++	if (ret)
++		return ret;
++
++	return 0;
++}
++
++static int pico4e_ov680_s_stream(struct v4l2_subdev *sd, int enable)
++{
++	struct pico4e_ov680 *cam = container_of(sd, struct pico4e_ov680, sd);
++	u32 stream_off_start;
++	int ret;
++
++	if (!!enable == cam->streaming)
++		return 0;
++
++	if (!enable) {
++		stream_off_start = cam->layout.init_cnt + cam->layout.mode0_cnt +
++				   cam->layout.stream_on_cnt;
++		pico4e_ov680_run_table(cam, stream_off_start, cam->layout.stream_off_cnt);
++		cam->streaming = false;
++		pico4e_ov680_power_off(cam);
++		return 0;
++	}
++
++	ret = pico4e_ov680_load_fw(cam);
++	if (ret)
++		return ret;
++	ret = pico4e_ov680_power_on(cam);
++	if (ret)
++		return ret;
++	ret = pico4e_ov680_start(cam);
++	if (ret) {
++		cam->streaming = false;
++		pico4e_ov680_power_off(cam);
++	}
++	return ret;
++}
++
++static int pico4e_ov680_s_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct pico4e_ov680 *cam = container_of(ctrl->handler, struct pico4e_ov680, ctrls);
++	u32 strobe_base;
++	int ret;
++
++	if (!cam->streaming)
++		return 0;
++
++	switch (ctrl->id) {
++	case V4L2_CID_EXPOSURE:
++		/* OV6211 coarse exposure: 0x3501 (high), 0x3502 (low) via OV680 SCCB bridge */
++		ret = pico4e_ov680_write_sccb_bcast(cam, 0x3501, (ctrl->val >> 4) & 0xff);
++		if (!ret)
++			ret = pico4e_ov680_write_sccb_bcast(cam, 0x3502, (ctrl->val & 0x0f) << 4);
++		return ret;
++	case V4L2_CID_ANALOGUE_GAIN:
++		/* OV6211 gain: 0x350b via OV680 SCCB bridge (stock Mode 0 default = 0x80) */
++		return pico4e_ov680_write_sccb_bcast(cam, 0x350b, ctrl->val & 0xff);
++	case V4L2_CID_PICO4E_STROBE:
++		strobe_base = cam->layout.init_cnt + cam->layout.mode0_cnt +
++			      cam->layout.stream_on_cnt + cam->layout.stream_off_cnt;
++		if (ctrl->val)
++			return pico4e_ov680_run_table(cam, strobe_base, cam->layout.strobe_on_cnt);
++		return pico4e_ov680_run_table(cam, strobe_base + cam->layout.strobe_on_cnt,
++					      cam->layout.strobe_off_cnt);
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct v4l2_ctrl_ops pico4e_ov680_ctrl_ops = {
++	.s_ctrl = pico4e_ov680_s_ctrl,
++};
++
++static const struct v4l2_ctrl_config pico4e_ov680_strobe_ctrl = {
++	.ops = &pico4e_ov680_ctrl_ops,
++	.id = V4L2_CID_PICO4E_STROBE,
++	.name = "IR Strobe Enable",
++	.type = V4L2_CTRL_TYPE_BOOLEAN,
++	.min = 0,
++	.max = 1,
++	.step = 1,
++	.def = 1,
++};
++
++static void pico4e_ov680_fill_fmt(struct v4l2_mbus_framefmt *fmt)
++{
++	*fmt = (struct v4l2_mbus_framefmt) {
++		.width = OV680_WIDTH,
++		.height = OV680_HEIGHT,
++		.code = OV680_CODE,
++		.field = V4L2_FIELD_NONE,
++		.colorspace = V4L2_COLORSPACE_RAW,
++	};
++}
++
++static int pico4e_ov680_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
++{
++	pico4e_ov680_fill_fmt(v4l2_subdev_state_get_format(state, 0));
++	return 0;
++}
++
++static int pico4e_ov680_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				struct v4l2_subdev_format *format)
++{
++	pico4e_ov680_fill_fmt(&format->format);
++	return 0;
++}
++
++static int pico4e_ov680_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				       struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index)
++		return -EINVAL;
++	code->code = OV680_CODE;
++	return 0;
++}
++
++static int pico4e_ov680_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++					struct v4l2_subdev_frame_size_enum *fse)
++{
++	if (fse->index || fse->code != OV680_CODE)
++		return -EINVAL;
++	fse->min_width = OV680_WIDTH;
++	fse->max_width = OV680_WIDTH;
++	fse->min_height = OV680_HEIGHT;
++	fse->max_height = OV680_HEIGHT;
++	return 0;
++}
++
++static const struct v4l2_subdev_video_ops pico4e_ov680_video_ops = {
++	.s_stream = pico4e_ov680_s_stream,
++};
++
++static const struct v4l2_subdev_pad_ops pico4e_ov680_pad_ops = {
++	.enum_mbus_code = pico4e_ov680_enum_mbus_code,
++	.enum_frame_size = pico4e_ov680_enum_frame_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = pico4e_ov680_set_fmt,
++};
++
++static const struct v4l2_subdev_ops pico4e_ov680_ops = {
++	.video = &pico4e_ov680_video_ops,
++	.pad = &pico4e_ov680_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops pico4e_ov680_internal_ops = {
++	.init_state = pico4e_ov680_init_state,
++};
++
++static int pico4e_ov680_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct pico4e_ov680 *cam;
++	struct v4l2_ctrl *ctrl;
++	int ret;
++
++	cam = devm_kzalloc(dev, sizeof(*cam), GFP_KERNEL);
++	if (!cam)
++		return -ENOMEM;
++	cam->dev = dev;
++	cam->client = client;
++
++	cam->mclk = devm_clk_get(dev, "xclk");
++	if (IS_ERR(cam->mclk))
++		return dev_err_probe(dev, PTR_ERR(cam->mclk), "no MCLK\n");
++	cam->vio = devm_regulator_get(dev, "vio");
++	if (IS_ERR(cam->vio))
++		return dev_err_probe(dev, PTR_ERR(cam->vio), "no VIO\n");
++	cam->vdig = devm_regulator_get(dev, "vdig");
++	if (IS_ERR(cam->vdig))
++		return dev_err_probe(dev, PTR_ERR(cam->vdig), "no VDIG\n");
++	cam->bob = devm_regulator_get(dev, "bob");
++	if (IS_ERR(cam->bob))
++		return dev_err_probe(dev, PTR_ERR(cam->bob), "no BOB\n");
++	cam->vio_en = devm_regulator_get(dev, "vio-en");
++	if (IS_ERR(cam->vio_en))
++		return dev_err_probe(dev, PTR_ERR(cam->vio_en), "no vio-en supply\n");
++	cam->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(cam->reset))
++		return dev_err_probe(dev, PTR_ERR(cam->reset), "no reset line\n");
++	cam->standby = devm_gpiod_get(dev, "standby", GPIOD_OUT_LOW);
++	if (IS_ERR(cam->standby))
++		return dev_err_probe(dev, PTR_ERR(cam->standby), "no standby line\n");
++	cam->flash = devm_gpiod_get_optional(dev, "flash", GPIOD_OUT_LOW);
++	if (IS_ERR(cam->flash))
++		return dev_err_probe(dev, PTR_ERR(cam->flash), "bad flash line\n");
++
++	v4l2_i2c_subdev_init(&cam->sd, client, &pico4e_ov680_ops);
++	cam->sd.internal_ops = &pico4e_ov680_internal_ops;
++	cam->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	cam->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++
++	v4l2_ctrl_handler_init(&cam->ctrls, 5);
++	ctrl = v4l2_ctrl_new_int_menu(&cam->ctrls, NULL, V4L2_CID_LINK_FREQ,
++				      ARRAY_SIZE(pico4e_ov680_link_freqs) - 1, 0,
++				      pico4e_ov680_link_freqs);
++	if (ctrl)
++		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	v4l2_ctrl_new_std(&cam->ctrls, NULL, V4L2_CID_PIXEL_RATE, OV680_PIXEL_RATE,
++			  OV680_PIXEL_RATE, 1, OV680_PIXEL_RATE);
++	/* Stock Mode 0 default: 0x3501=0x06, 0x3502=0x90 -> 0x69 (105 lines) */
++	cam->exposure = v4l2_ctrl_new_std(&cam->ctrls, &pico4e_ov680_ctrl_ops,
++					  V4L2_CID_EXPOSURE, 4, 390, 1, 0x69);
++	/* Stock Mode 0 default: 0x350b=0x80 */
++	cam->gain = v4l2_ctrl_new_std(&cam->ctrls, &pico4e_ov680_ctrl_ops,
++				      V4L2_CID_ANALOGUE_GAIN, 0x10, 0xf8, 1, 0x80);
++	cam->strobe = v4l2_ctrl_new_custom(&cam->ctrls, &pico4e_ov680_strobe_ctrl, NULL);
++	ret = cam->ctrls.error;
++	if (ret)
++		goto err_ctrls;
++	cam->sd.ctrl_handler = &cam->ctrls;
++
++	cam->pad.flags = MEDIA_PAD_FL_SOURCE;
++	ret = media_entity_pads_init(&cam->sd.entity, 1, &cam->pad);
++	if (ret)
++		goto err_ctrls;
++
++	ret = v4l2_subdev_init_finalize(&cam->sd);
++	if (ret)
++		goto err_entity;
++
++	pm_runtime_enable(dev);
++
++	ret = v4l2_async_register_subdev_sensor(&cam->sd);
++	if (ret) {
++		dev_err_probe(dev, ret, "cannot register OV680 subdevice\n");
++		goto err_pm;
++	}
++
++	return 0;
++
++err_pm:
++	pm_runtime_disable(dev);
++	v4l2_subdev_cleanup(&cam->sd);
++err_entity:
++	media_entity_cleanup(&cam->sd.entity);
++err_ctrls:
++	v4l2_ctrl_handler_free(&cam->ctrls);
++	return ret;
++}
++
++static void pico4e_ov680_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct pico4e_ov680 *cam = container_of(sd, struct pico4e_ov680, sd);
++
++	v4l2_async_unregister_subdev(sd);
++	if (cam->streaming)
++		pico4e_ov680_power_off(cam);
++	pm_runtime_disable(&client->dev);
++	v4l2_subdev_cleanup(sd);
++	media_entity_cleanup(&sd->entity);
++	v4l2_ctrl_handler_free(&cam->ctrls);
++	release_firmware(cam->fw);
++}
++
++static const struct of_device_id pico4e_ov680_of_match[] = {
++	{ .compatible = "pico,phoenix-ov680" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pico4e_ov680_of_match);
++
++static struct i2c_driver pico4e_ov680_driver = {
++	.probe = pico4e_ov680_probe,
++	.remove = pico4e_ov680_remove,
++	.driver = {
++		.name = "pico4e-ov680",
++		.of_match_table = pico4e_ov680_of_match,
++	},
++};
++module_i2c_driver(pico4e_ov680_driver);
++
++MODULE_FIRMWARE(OV680_MODE_FIRMWARE);
++MODULE_DESCRIPTION("PICO 4 Pro / Enterprise eye and mouth camera aggregator (OV680)");
++MODULE_LICENSE("GPL");

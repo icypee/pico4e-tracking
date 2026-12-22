@@ -1,0 +1,16 @@
+[Unit]
+Description=PICO 4 Pro / Enterprise Native Eye and Face Tracking Daemon
+After=pico4-cdsprpcd.service pico4-slamd.service
+Wants=pico4-cdsprpcd.service
+
+[Service]
+Type=simple
+ExecStart=/var/lib/pico4e/pico4e-eyefaced --launcher /var/lib/pico4e/pico4e-eyeface-launch
+ExecStopPost=/bin/sh -c 'echo 0 > /sys/class/leds/pico4e:ir:eye/brightness 2>/dev/null || true'
+Restart=on-failure
+RestartSec=2
+KillMode=control-group
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

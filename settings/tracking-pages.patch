@@ -1,0 +1,1320 @@
+diff --git a/phoenix/pico4-monado/PKGBUILD b/phoenix/pico4-monado/PKGBUILD
+index cca85fb..37df768 100644
+--- a/phoenix/pico4-monado/PKGBUILD
++++ b/phoenix/pico4-monado/PKGBUILD
+@@ -19,7 +19,7 @@
+ # overlays (Overpressure Settings' dashboard tab, the first-run setup).
+ pkgname=pico4-monado
+ pkgver=25.1.0
+-pkgrel=41
++pkgrel=42
+ arch=(aarch64)
+ url="https://monado.freedesktop.org"
+ license=(BSL-1.0)
+@@ -42,6 +42,7 @@ source=("monado::git+https://gitlab.freedesktop.org/monado/monado.git#commit=$_c
+         pico4_cam.h pico4_cam.c pico4_station.h pico4_station.c pico4_tcam.h pico4_tcam.c
+         pico4_passthrough.h pico4_passthrough.c pico4_roomview.h pico4-roomview.c
+         pico4_lens_panel.h test_pico4_lens_panel.c pico4_settings.h overpressure-settings.cpp test_pico4_settings.c
++        pico4_tracking_pages.hpp pico4_calib_beeps.hpp pico4_body_calib.h test_pico4_body_calib.c
+         pico4_overlay.hpp pico4_panels.hpp pico4_pairing.h pico4_onboarding.h pico4-onboarding.cpp test_pico4_onboarding.c
+         pico4_ui.hpp pico4_ui_hits.h pico4_pair_ui.hpp pico4-headset.svg
+         pico4_setup.h pico4_text.hpp test_pico4_setup.c pico4-onboarding.strings pico4-steamvr-switch.cpp
+@@ -98,23 +99,27 @@ sha256sums=(SKIP
+             'e160944ec154fa5caf43d2177396656c8561d1739df07510ce75c3b8ddafa3b3'
+             '07e474ecbbb1e3a629735c123fe83cb1c9ca7c4dedf34392e1f99e06bdbf37c2'
+             'de4add87e8b087f7e1edfaa0212b052b435e94fde9cce0a28e8e410bcfeb6264'
+-            '2b62d8ffb21a8f89c6213047b02f29fe0e8141ddc9fa7cb40e283a66ecc3fa20'
+-            '318c072771e2c9c16e99b77373b769e097c700e030f179537f5022df8533709a'
+-            'd2ecd8be53dc16d17eb38bd928d74ced3a44842aba2e75940531e6a9f1270dfe'
++            'dac3ca4c5c3c4fc6a220ba80b3a7a570b3f304eec66ccdac73682260da97ecc8'
++            'b4ee7d0fe8fbaf88c70635241c77165295f9de9870e923a3c246633a6cbe1dca'
++            'f767ab2de9b049ac9ddfa054c548da7c0f84497cfac33374b362555a6b59e22a'
++            'ce3924bb67e14155381d47d4a8491e361ab08f803df0719a5b0e39cd403b9e17'
++            '8f3933d5c81c553a70a3e3168832b89ed97cd5e1769b5f88ed29bba9c87855e4'
++            '50a27678979c4c7c6f7a48e5bb214fb6695440bb6dcd8e0e1c15f9eda030503e'
++            '407e645438e9eec3d324911097ee7b275b9f376178dc80426f90207912db4e2e'
+             '5de0ee2644228fb1eec5d13577a5d15e41c2e90f9b6c3d958815f21ce42d4d58'
+             'aed57ba94e98f8d8d0862a72231ce2f81f1343a3376f7c38537be5ea16890dfd'
+             '3f8f7ba1c85ad6c2a2a3a17931149a8a44616f661b1e4068c7c7920b5045c2e6'
+             '82cb589128b7047e28c19267ab579abe4033e8003b0560841bbf7ea90bd79c8c'
+             '273200aa1322f4a50e70ca1452c587951abe359a6285e4db49f4f6f0ee364676'
+             '2f10d8db46762eda98302c5e788c3ff1de275d1e2cb14abe427b9554f10cf8db'
+-            'cbe0e87ecdcaf2808b874c3b4ae2f05e0774d49563d6e1cffb2b76c755f3a4a5'
++            '8b16da2216937c2b20847f233f6306044eb0d4f37859f909fda3e559d487e327'
+             '80948b181cd55b1194842f7c4b284299ed4cf91c5ee9978fa31d1938e5c97501'
+             '5ba1862d71710d477172eabcad5f9dba055bb3c90c3e218a7187ded2da20cea2'
+             '4b58a623d5ebe53c2a30ed6710f25c66da8c96b2c014525fd08b479a8abbcd83'
+             'ccb6d333b26d172ac07fc2de3234883afccb2ae5ce0419cf3b067fe971d12372'
+             'bd71e618d0f92b4f0e4bd05582dd345a32d356266b1ec6d9b48b29dfcb6d1d16'
+             '374bd56d373143725b3a6db79f284a40350a1017eb631f63d4e8d3cd41ef20b2'
+-            'adc7bd70f5315c0a56e36199f9cc70afac627f6e57a4ab34e9c72c08d645af11'
++            '973d5b0e4425ec4afdda9a20c20a5fd87ad91d7b2577b2c4f7bba423edcb847e'
+             'cc727edbad724f50656255313d81ebc56dc6c168bbe05f10f8c57cfecd3829a4'
+             '38c87d7697715018eabd3218c898dbb35fe0c5381e4b6517749700af6f0826e8'
+             '326f69bb000ea61891d3303fe203589acdf338d4074769c05e85d8440dddd6fc'
+@@ -227,6 +232,8 @@ build() {
+   ./test_pico4_lens_panel
+   ${CC:-cc} -std=gnu11 -O1 -Wall -Wextra -Werror -o test_pico4_settings test_pico4_settings.c -lm
+   ./test_pico4_settings
++  ${CC:-cc} -std=gnu11 -O1 -Wall -Wextra -Werror -o test_pico4_body_calib test_pico4_body_calib.c
++  ./test_pico4_body_calib
+   ${CC:-cc} -std=gnu11 -O1 -Wall -Wextra -Werror -o test_pico4_onboarding test_pico4_onboarding.c
+   ./test_pico4_onboarding
+   ${CC:-cc} -std=gnu11 -O1 -Wall -Wextra -Werror -o test_pico4_setup test_pico4_setup.c
+diff --git a/phoenix/pico4-monado/overpressure-settings.cpp b/phoenix/pico4-monado/overpressure-settings.cpp
+index a077a1e..c1e6949 100644
+--- a/phoenix/pico4-monado/overpressure-settings.cpp
++++ b/phoenix/pico4-monado/overpressure-settings.cpp
+@@ -24,6 +24,7 @@
+  *   (overpressure-update@STEP.service), which the session may start (overpressure-base's polkit rule).
+  * - About. Every part's version in one list: the system's release and commit, overpressure, the
+  *   recovery, the packages release, the kernel, SteamVR, Mesa and the headset's driver.
++ * - Body tracking, and Eyes and face, each once its service has answered (pico4_tracking_pages.hpp).
+  *
+  * In Steam's language, with the texts of pico4-onboarding.strings. Nothing of Valve's is linked:
+  * libopenvr_api.so is opened at run time.
+@@ -37,6 +38,7 @@
+ #include "pico4_pairing.h"
+ #include "pico4_panels.hpp"
+ #include "pico4_settings.h"
++#include "pico4_tracking_pages.hpp"
+ #include "pico4_ui.hpp"
+ 
+ #include <dirent.h>
+@@ -47,6 +49,9 @@
+ 
+ #include <cstdlib>
+ #include <cstring>
++#include <iterator>
++#include <type_traits>
++#include <vector>
+ 
+ namespace {
+ 
+@@ -73,6 +78,8 @@ enum Id
+ 	kTileControllers,
+ 	kTileUpdates,
+ 	kTileAbout,
++	kTileBody,
++	kTileFace,
+ 	kHeaderUpdate,
+ 	kLensMinus,
+ 	kLensPlus,
+@@ -219,6 +226,8 @@ struct State
+ 	Controllers ctl;
+ 	Updates up;
+ 	About about;
++	pico4_tracking::Body body;
++	pico4_tracking::Face face;
+ 	struct pico4_hits hits;       //!< the tab's controls, as last drawn
+ 	struct pico4_hits front_hits; //!< the panel in front's
+ 	int hover = PICO4_HIT_NONE, pressed = PICO4_HIT_NONE;
+@@ -456,19 +465,25 @@ draw_home(cairo_t *c, const Frame &f, const State &s, const Texts &t)
+ 		const double bw = text_width(c, label, kButtonText, true) + 28 + 12 + 64;
+ 		button(c, f, kHeaderUpdate, f.w - 64 - bw, y + (art - kButtonH) / 2, bw, label, kUpdate, kUp);
+ 	}
+-	// The tiles.
++	// The tiles: the trackers' only with their services, more than four in rows of three.
+ 	const struct
+ 	{
+ 		int id;
+ 		Icon icon;
+ 		const char *key;
+-	} tiles[] = {{kTileLenses, kLenses, "setup_ipd_title"},
+-	             {kTileControllers, kController, "controllers_title"},
+-	             {kTileUpdates, kDownload, "updates_title"},
+-	             {kTileAbout, kInfo, "about_title"}};
+-	const double ty = y + art + 48, th = 200, gap = 24, tw = (f.w - 2 * x - 3 * gap) / 4;
+-	for (int i = 0; i < 4; i++) {
+-		const double tx = x + i * (tw + gap);
++		bool shown;
++	} all[] = {{kTileLenses, kLenses, "setup_ipd_title", true},
++	           {kTileControllers, kController, "controllers_title", true},
++	           {kTileBody, kPerson, "body_title", s.body.seen},
++	           {kTileFace, kSmile, "face_title", s.face.seen},
++	           {kTileUpdates, kDownload, "updates_title", true},
++	           {kTileAbout, kInfo, "about_title", true}};
++	std::vector<std::remove_const_t<std::remove_reference_t<decltype(all[0])>>> tiles;
++	std::copy_if(std::begin(all), std::end(all), std::back_inserter(tiles), [](const auto &one) { return one.shown; });
++	const int count = (int)tiles.size(), columns = count > 4 ? 3 : 4;
++	const double top = y + art + 48, th = 200, gap = 24, tw = (f.w - 2 * x - (columns - 1) * gap) / columns;
++	for (int i = 0; i < count; i++) {
++		const double tx = x + i % columns * (tw + gap), ty = top + i / columns * (th + gap);
+ 		const bool hover = f.hover == tiles[i].id || f.pressed == tiles[i].id;
+ 		fill_box(c, tx, ty, tw, th, kTileR, hover ? kHover : kPanel);
+ 		if (hover) {
+@@ -488,7 +503,7 @@ draw_home(cairo_t *c, const Frame &f, const State &s, const Texts &t)
+ 	// The controllers' state, in a line under them.
+ 	if (s.ctl.known) {
+ 		const bool both = s.ctl.left && s.ctl.right;
+-		const double ly = ty + th + 40;
++		const double ly = top + (count - 1) / columns * (th + gap) + th + 40;
+ 		cairo_arc(c, x + 6, ly, 6, 0, 2 * M_PI);
+ 		set(c, both ? kGreen : kOrange);
+ 		cairo_fill(c);
+@@ -898,6 +913,8 @@ draw_tab(cairo_surface_t *surface, State &s, const Texts &t, double now)
+ 	case PICO4_SETTINGS_CONTROLLERS: draw_controllers(c, f, s, t); break;
+ 	case PICO4_SETTINGS_UPDATES: draw_updates(c, f, s, t); break;
+ 	case PICO4_SETTINGS_ABOUT: draw_about(c, f, s, t); break;
++	case PICO4_SETTINGS_BODY: pico4_tracking::draw_body(c, f, s.body, t); break;
++	case PICO4_SETTINGS_FACE: pico4_tracking::draw_face(c, f, s.face, t); break;
+ 	default: draw_home(c, f, s, t); break;
+ 	}
+ 	cairo_destroy(c);
+@@ -1083,6 +1100,43 @@ render(const char *dir, const char *language)
+ 	s.about.first = 4;
+ 	draw_tab(tab, s, t, 0);
+ 	save(tab, "settings-about-scrolled");
++	// The trackers' pages, with what their services answer.
++	pico4_tracking::take_face(s.face, true,
++	                          "{\"left_x\":0.3,\"left_y\":0.1,\"right_x\":0.25,\"right_y\":0.1,\"open_l\":0.9,\"open_r\":0.85,"
++	                          "\"jaw_open\":0.35,\"smile_l\":0.7,\"smile_r\":0.6,\"tongue_out\":0,\"tuning\":{\"gaze_scale_x\":1,"
++	                          "\"gaze_scale_y\":1,\"eye_open_gain\":1,\"eye_wide_gain\":0.35,\"brow_gain\":1.2,\"eye_smoothing\":0.12,"
++	                          "\"jaw_open_gain\":1.25,\"mouth_expr_gain\":1,\"funnel_pucker_gain\":1,\"tongue_threshold\":0.2,"
++	                          "\"tongue_gain\":2,\"mouth_smoothing\":0.2,\"send_eyes\":true,\"send_face\":true,"
++	                          "\"pico_refinements\":true,\"has_neutral_cal\":true}}");
++	pico4_tracking::take_body(s.body, true,
++	                          "{\"connected_count\":3,\"worker_ready\":1,\"wear_calib_state\":1,\"height_cm\":175,\"bones_hz\":200,"
++	                          "\"pc_ack_age_ms\":10,\"trackers\":[{\"id\":0,\"connected\":true,\"battery\":80,\"role_name\":\"left_ankle\"},"
++	                          "{\"id\":1,\"connected\":true,\"battery\":75,\"role_name\":\"right_ankle\"},"
++	                          "{\"id\":2,\"connected\":true,\"battery\":90,\"role_name\":\"pelvis\"}]}");
++	s.page = PICO4_SETTINGS_HOME;
++	draw_tab(tab, s, t, 0);
++	save(tab, "settings-home-trackers");
++	s.page = PICO4_SETTINGS_BODY;
++	draw_tab(tab, s, t, 0);
++	save(tab, "settings-body");
++	s.body.status.state = 0;
++	s.body.trackers[2].on = false;
++	s.body.step = "body_turn_on";
++	s.body.failed = true;
++	draw_tab(tab, s, t, 0);
++	save(tab, "settings-body-tracker-off");
++	s.body.trackers[2].on = true;
++	s.body.failed = false;
++	s.body.step = "body_controllers_away";
++	calib_begin(&s.body.run, 0);
++	draw_tab(tab, s, t, 2.5);
++	save(tab, "settings-body-calibrating");
++	s.page = PICO4_SETTINGS_FACE;
++	draw_tab(tab, s, t, 0);
++	save(tab, "settings-eyes");
++	s.face.mouth = true;
++	draw_tab(tab, s, t, 0);
++	save(tab, "settings-mouth");
+ 	s.ctl.left = false;
+ 	s.ctl.pairing = 1;
+ 	s.ctl.pairing_at = -21;
+@@ -1253,6 +1307,11 @@ main(int argc, char **argv)
+ 	};
+ 	auto open_page = [&](enum pico4_settings_page page) {
+ 		s.page = page;
++		s.body.next = s.face.next = 0;
++		if (!pico4_tracking::calibrating(s.body)) {
++			s.body.step = nullptr;
++			s.body.failed = false;
++		}
+ 		s.hover = s.pressed = PICO4_HIT_NONE;
+ 		if (page == PICO4_SETTINGS_ABOUT) {
+ 			read_about(s.about, true);
+@@ -1270,6 +1329,8 @@ main(int argc, char **argv)
+ 		case kTileUpdates:
+ 		case kHeaderUpdate: open_page(PICO4_SETTINGS_UPDATES); break;
+ 		case kTileAbout: open_page(PICO4_SETTINGS_ABOUT); break;
++		case kTileBody: open_page(PICO4_SETTINGS_BODY); break;
++		case kTileFace: open_page(PICO4_SETTINGS_FACE); break;
+ 		case kLensMinus:
+ 		case kLensPlus:
+ 			if (shown_mm(l) > 0) {
+@@ -1303,6 +1364,10 @@ main(int argc, char **argv)
+ 			break;
+ 		}
+ 		default:
++			if (id >= pico4_tracking::kFirst) {
++				pico4_tracking::act(id, s.body, s.face, now_s());
++				break;
++			}
+ 			if (id >= kPreset0 && id < kPreset0 + PICO4_PANEL_PRESETS && !l.stored && l.presets[id - kPreset0] > 0 &&
+ 			    shown_mm(l) > 0) {
+ 				request_move(l, shown_mm(l), l.presets[id - kPreset0]);
+@@ -1336,6 +1401,10 @@ main(int argc, char **argv)
+ 					l.warning = pico4_panel_warning_after(l.warning, refused, l.target);
+ 					tab_dirty = true;
+ 				}
++				if (s.face.drag >= 0) {
++					pico4_tracking::drag(s.face, x, now, false);
++					tab_dirty = true;
++				}
+ 				break;
+ 			}
+ 			case vr::VREvent_FocusLeave:
+@@ -1345,6 +1414,10 @@ main(int argc, char **argv)
+ 				break;
+ 			case vr::VREvent_MouseButtonDown:
+ 				s.pressed = s.hover = pico4_hits_at(&s.hits, x, y);
++				if (s.pressed >= pico4_tracking::kSlider0 && s.pressed < pico4_tracking::kEnd) {
++					s.face.drag = s.pressed - pico4_tracking::kSlider0;
++					pico4_tracking::drag(s.face, x, now, false);
++				}
+ 				if (s.pressed >= kPreset0 && s.pressed < kPreset0 + PICO4_PANEL_PRESETS) {
+ 					l.pressed_preset = s.pressed - kPreset0;
+ 					l.pressed_at = now;
+@@ -1361,7 +1434,9 @@ main(int argc, char **argv)
+ 			case vr::VREvent_MouseButtonUp: {
+ 				const int was = s.pressed;
+ 				s.pressed = PICO4_HIT_NONE;
+-				if (was == kLensSlider) {
++				if (s.face.drag >= 0) {
++					pico4_tracking::drag(s.face, x, now, true);
++				} else if (was == kLensSlider) {
+ 					const double from = l.drag_from;
+ 					l.drag_from = 0;
+ 					if (from > 0 && fabs(l.target - from) >= 0.01) {
+@@ -1613,6 +1688,24 @@ main(int argc, char **argv)
+ 			shown_notice = {};
+ 		}
+ 
++		// The trackers' services: often while their page shows or a calibration runs, else only whether
++		// one is there.
++		if (now >= s.body.next) {
++			const bool shows = visible && s.page == PICO4_SETTINGS_BODY;
++			s.body.next = now + (pico4_tracking::calibrating(s.body) ? 0.1 : shows ? 0.5 : 5);
++			const bool was = s.body.seen;
++			pico4_tracking::read_body(s.body);
++			tab_dirty = tab_dirty || shows || was != s.body.seen;
++		}
++		tab_dirty = pico4_tracking::calibration_step(s.body, now) || tab_dirty;
++		if (now >= s.face.next && s.face.drag < 0) {
++			const bool shows = visible && s.page == PICO4_SETTINGS_FACE;
++			s.face.next = now + (shows ? 0.1 : 5);
++			const bool was = s.face.seen;
++			pico4_tracking::read_face(s.face);
++			tab_dirty = tab_dirty || shows || was != s.face.seen;
++		}
++
+ 		// The updater: its status every second while the updates page or the home shows, and a step's start.
+ 		if (up.starter.poll()) {
+ 			if (up.starter.status != 0) {
+@@ -1642,7 +1735,8 @@ main(int argc, char **argv)
+ 		}
+ 		// What moves: the spinners, the bars that cannot measure, a pairing's countdown.
+ 		const bool moving = (s.page == PICO4_SETTINGS_UPDATES && updates_moving(up.status)) ||
+-		                    (s.page == PICO4_SETTINGS_CONTROLLERS && k.pairing != 0);
++		                    (s.page == PICO4_SETTINGS_CONTROLLERS && k.pairing != 0) ||
++		                    (s.page == PICO4_SETTINGS_BODY && pico4_tracking::calibrating(s.body));
+ 		if (visible && moving && now - up.animated >= kAnimation) {
+ 			up.animated = now;
+ 			tab_dirty = true;
+diff --git a/phoenix/pico4-monado/pico4-onboarding.strings b/phoenix/pico4-monado/pico4-onboarding.strings
+index c868f1b..0fa43b9 100644
+--- a/phoenix/pico4-monado/pico4-onboarding.strings
++++ b/phoenix/pico4-monado/pico4-onboarding.strings
+@@ -97,6 +97,64 @@ looks_sharp = Looks sharp
+ continue_one = Continue with one
+ pair_can_point_left = Your left controller can point now.
+ pair_can_point_right = Your right controller can point now.
++body_title = Body tracking
++body_tracker = Tracker %s
++body_left_ankle = Left ankle
++body_right_ankle = Right ankle
++body_waist = Waist
++body_not_calibrated = Not calibrated
++body_off = Off
++body_height = Your height
++body_runs = Running, and the PC receives it.
++body_no_pc = Running. The PC is not receiving it.
++body_waits = Calibrate to start body tracking.
++body_calibrate_title = Calibrate
++body_calibrate = Calibrate
++body_how = Set your height first. Stand straight, with the controllers down and out of sight.
++body_beep_one = One beep
++body_beep_look = Look forward, hold still.
++body_beep_two = Two rising
++body_beep_next = Step done. Now look down.
++body_beep_three = Three rising
++body_beep_falling = Falling
++body_controllers_away = Put both controllers down, out of sight.
++body_starts_in = Starting in %s
++body_try = Try %s
++body_forward = Stand straight. Look forward.
++body_still = Hold still.
++body_look_down = Look down at your ankles.
++body_lights = The trackers' lights were not seen. Trying again.
++body_again = Trying again.
++body_calibrated = Calibrated.
++body_cancelled = Cancelled.
++body_failed = Calibration failed. Check that nothing covers the trackers.
++body_not_ready = The trackers are not ready.
++body_starting = Body tracking is still starting.
++body_turn_on = Turn on all three trackers first.
++face_title = Eyes and face
++face_eyes = Eyes
++face_mouth = Mouth
++face_smoothing = Smoothing
++face_starting = Starting
++face_reset = Reset all
++eyes_across = Left and right
++eyes_up_down = Up and down
++eyes_open = Open
++eyes_wide = Wide open
++eyes_brows = Eyebrows
++eyes_flip_across = Flip left and right
++eyes_flip_up_down = Flip up and down
++eyes_send = Send eyes to VRChat
++mouth_send = Send mouth to VRChat
++mouth_jaw = Jaw
++mouth_expression = Expression
++mouth_pucker = Pucker
++mouth_tongue_from = Tongue shows from
++mouth_tongue = Tongue
++mouth_smile = Smile
++mouth_refine = PICO's refinements
++mouth_rest = Set resting face
++mouth_rest_clear = Clear resting face
+ 
+ [german]
+ setup_language_note = Steam startet in dieser Sprache.
+diff --git a/phoenix/pico4-monado/pico4_body_calib.h b/phoenix/pico4-monado/pico4_body_calib.h
+new file mode 100644
+index 0000000..e6f86a2
+--- /dev/null
++++ b/phoenix/pico4-monado/pico4_body_calib.h
+@@ -0,0 +1,110 @@
++/* SPDX-License-Identifier: BSL-1.0 */
++/* Swift 2.0 wear-calibration sequence for Overpressure Settings: controllers away, look forward,
++ * look down, with automatic retries. No I/O here, so test_pico4_body_calib.c can drive it. */
++#ifndef PICO4_BODY_CALIB_H
++#define PICO4_BODY_CALIB_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define CAL_ATTEMPTS   4
++#define CAL_READY_MS   10000ULL /* lit controller rings drown out the tracker lights */
++#define CAL_STAND_MS   3000ULL  /* stand straight before step 1 starts judging */
++#define CAL_RETRY_MS   3000ULL
++#define CAL_SETTLE_MS  1000ULL  /* the worker clears the previous result after /calibrate/start */
++#define CAL_TIMEOUT_MS 15000ULL
++
++enum calib_phase { CAL_IDLE = 0, CAL_READY, CAL_STAND, CAL_RUN, CAL_RETRY };
++
++/* What the caller must do after a tick. */
++enum calib_event {
++    CEV_NONE = 0, CEV_FORWARD, CEV_START, CEV_STILL, CEV_LOOKDOWN,
++    CEV_RETRY, CEV_OK, CEV_GIVEUP, CEV_NOT_READY,
++};
++
++struct calib {
++    enum calib_phase phase;
++    int      attempt;
++    uint64_t since;
++    bool     looked, warned;
++};
++
++/* Latest pico4e-bodyd /status. */
++struct body_status {
++    bool ok;
++    int  connected, worker_ready, state, err;
++};
++
++static inline void calib_begin(struct calib *c, uint64_t now) {
++    *c = (struct calib){ .phase = CAL_READY, .attempt = 1, .since = now };
++}
++
++static inline enum calib_event calib_fail(struct calib *c, uint64_t now) {
++    c->since = now;
++    c->phase = c->attempt < CAL_ATTEMPTS ? CAL_RETRY : CAL_IDLE;
++    return c->phase == CAL_RETRY ? CEV_RETRY : CEV_GIVEUP;
++}
++
++/* The worker goes on after it reports a failure, and may still succeed: then no other try is needed. */
++static inline bool calib_late(struct calib *c, const struct body_status *s) {
++    if (c->attempt < 2 && c->phase != CAL_RETRY) return false; /* the result of an earlier calibration */
++    if (!s->ok || s->state != 1) return false;
++    c->phase = CAL_IDLE;
++    return true;
++}
++
++static inline enum calib_event calib_tick(struct calib *c, uint64_t now, const struct body_status *s) {
++    uint64_t dt = now - c->since;
++    switch (c->phase) {
++    case CAL_IDLE:
++        return CEV_NONE;
++    case CAL_READY:
++        if (dt < CAL_READY_MS) return CEV_NONE;
++        if (!s->ok || s->connected != 3 || s->worker_ready != 1) {
++            c->phase = CAL_IDLE;
++            return CEV_NOT_READY;
++        }
++        c->phase = CAL_STAND;
++        c->since = now;
++        return CEV_FORWARD;
++    case CAL_STAND:
++        if (calib_late(c, s)) return CEV_OK;
++        if (dt < CAL_STAND_MS) return CEV_NONE;
++        c->phase = CAL_RUN;
++        c->since = now;
++        c->looked = c->warned = false;
++        return CEV_START;
++    case CAL_RETRY:
++        if (calib_late(c, s)) return CEV_OK;
++        if (dt < CAL_RETRY_MS) return CEV_NONE;
++        c->attempt++;
++        c->phase = CAL_STAND;
++        c->since = now;
++        return CEV_FORWARD;
++    case CAL_RUN:
++        break;
++    }
++    if (dt < CAL_SETTLE_MS) return CEV_NONE;
++    if (dt >= CAL_TIMEOUT_MS) return calib_fail(c, now);
++    if (!s->ok) return CEV_NONE;
++    if (s->state == 1) {
++        c->phase = CAL_IDLE;
++        return CEV_OK;
++    }
++    switch (s->err) {
++    case 11: /* step 1 passed */
++        if (c->looked) return CEV_NONE;
++        c->looked = true;
++        return CEV_LOOKDOWN;
++    case 12: case 13: /* hold still / keep standing: a warning, step 1 can still pass */
++        if (c->warned || c->looked) return CEV_NONE;
++        c->warned = true;
++        return CEV_STILL;
++    case 0: case 1: case 17:
++        return CEV_NONE;
++    default:
++        return calib_fail(c, now);
++    }
++}
++
++#endif
+diff --git a/phoenix/pico4-monado/pico4_calib_beeps.hpp b/phoenix/pico4-monado/pico4_calib_beeps.hpp
+new file mode 100644
+index 0000000..d7ac720
+--- /dev/null
++++ b/phoenix/pico4-monado/pico4_calib_beeps.hpp
+@@ -0,0 +1,56 @@
++// Copyright 2026, overpressure contributors.
++// SPDX-License-Identifier: BSL-1.0
++/*
++ * The body calibration's sounds: whoever calibrates looks at their ankles, not at the panel. Rising
++ * notes are good news and falling ones are not, so no language and no voice is needed.
++ */
++#pragma once
++
++#include <cmath>
++#include <cstdint>
++#include <vector>
++
++namespace pico4_tracking {
++
++enum class Beep
++{
++	kLook,  //!< one note: look forward, hold still
++	kNext,  //!< two rising: that step is done, look down
++	kDone,  //!< three rising, the last one long: calibrated
++	kAgain, //!< two falling: trying again
++	kFailed //!< three falling, the last one long: it gave up
++};
++
++constexpr int kBeepRate = 48000;
++
++//! The sound as mono 16-bit samples: a short silence first (a sleeping output drops its start), then the notes.
++inline std::vector<int16_t>
++beep_samples(Beep which)
++{
++	struct Note
++	{
++		double hz, seconds;
++	};
++	std::vector<Note> notes;
++	switch (which) {
++	case Beep::kLook: notes = {{784, 0.35}}; break;
++	case Beep::kNext: notes = {{784, 0.16}, {1175, 0.35}}; break;
++	case Beep::kDone: notes = {{784, 0.16}, {988, 0.16}, {1319, 0.7}}; break;
++	case Beep::kAgain: notes = {{587, 0.2}, {392, 0.4}}; break;
++	case Beep::kFailed: notes = {{587, 0.2}, {440, 0.2}, {294, 0.8}}; break;
++	}
++	std::vector<int16_t> out(kBeepRate / 10, 0);
++	for (const Note &note : notes) {
++		const int count = (int)(note.seconds * kBeepRate);
++		for (int i = 0; i < count; i++) {
++			const double t = (double)i / kBeepRate, left = note.seconds - t;
++			// Soft edges, so that no note clicks, and a bell's fall in between.
++			const double loud = std::fmin(1, t / 0.008) * std::fmin(1, left / 0.03) * std::exp(-2.5 * t);
++			const double wave = std::sin(2 * M_PI * note.hz * t) + 0.25 * std::sin(4 * M_PI * note.hz * t);
++			out.push_back((int16_t)std::lround(0.32 * 32767 * loud * wave));
++		}
++	}
++	return out;
++}
++
++} // namespace pico4_tracking
+diff --git a/phoenix/pico4-monado/pico4_settings.h b/phoenix/pico4-monado/pico4_settings.h
+index 55405b1..99f4806 100644
+--- a/phoenix/pico4-monado/pico4_settings.h
++++ b/phoenix/pico4-monado/pico4_settings.h
+@@ -4,8 +4,9 @@
+  * Overpressure Settings' decisions (overpressure-settings.cpp), apart from SteamVR and drawing so
+  * that the tests can reach them: its home and pages are what the PICO 4 cannot do the Steam Frame's
+  * way: the lenses have no wheel (pico4_lens_panel.h), SteamVR cannot pair its controllers, and the
+- * system's updates come from overpressure's updater (overpressure-update) rather than Valve's; and
+- * an About page with every part's version.
++ * system's updates come from overpressure's updater (overpressure-update) rather than Valve's; an
++ * About page with every part's version; and, with their services, the body's and the face's trackers
++ * (pico4_tracking_pages.hpp).
+  */
+ #pragma once
+ 
+@@ -32,6 +33,8 @@ enum pico4_settings_page
+ 	PICO4_SETTINGS_CONTROLLERS,
+ 	PICO4_SETTINGS_UPDATES,
+ 	PICO4_SETTINGS_ABOUT,
++	PICO4_SETTINGS_BODY,
++	PICO4_SETTINGS_FACE,
+ 	PICO4_SETTINGS_PAGES,
+ };
+ 
+diff --git a/phoenix/pico4-monado/pico4_tracking_pages.hpp b/phoenix/pico4-monado/pico4_tracking_pages.hpp
+new file mode 100644
+index 0000000..d44d30d
+--- /dev/null
++++ b/phoenix/pico4-monado/pico4_tracking_pages.hpp
+@@ -0,0 +1,606 @@
++// Copyright 2026, overpressure contributors.
++// SPDX-License-Identifier: BSL-1.0
++/*
++ * Overpressure Settings' pages for the trackers a headset may have: Body tracking (PICO Motion
++ * Trackers, pico4e-bodyd) and Eyes and face (the Pro's and Enterprise's cameras, pico4e-eyefaced).
++ * Each service answers on the headset's own loopback; its tile shows on the home once it has.
++ */
++#pragma once
++
++#include "pico4_body_calib.h"
++#include "pico4_calib_beeps.hpp"
++#include "pico4_panels.hpp"
++#include "pico4_ui.hpp"
++
++#include <arpa/inet.h>
++#include <sys/mman.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cmath>
++#include <csignal>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++namespace pico4_tracking {
++
++using namespace pico4_overlay;
++using namespace pico4_panels;
++using namespace pico4_ui;
++
++constexpr int kFacePort = 8180, kBodyPort = 8181;
++constexpr double kPageX = 80, kPageY = kTopbarH + 24;
++
++//! The pages' controls; overpressure-settings' own ids stay below kFirst.
++enum Id
++{
++	kFirst = 1000,
++	kCalibrate = kFirst,
++	kShorter,
++	kTaller,
++	kShowEyes,
++	kShowMouth,
++	kRestFace,
++	kRestClear,
++	kReset,
++	kSwitch0,
++	kSlider0 = kSwitch0 + 16,
++	kEnd = kSlider0 + 32,
++};
++
++//! Ask a service on the loopback; false without its answer. It answers at once or is not there.
++inline bool
++ask(int port, const char *method, const char *path, const std::string &body, std::string &answer)
++{
++	answer.clear();
++	const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
++	if (fd < 0) {
++		return false;
++	}
++	const struct timeval wait = {0, 250000};
++	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
++	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof(wait));
++	struct sockaddr_in to = {};
++	to.sin_family = AF_INET;
++	to.sin_port = htons((uint16_t)port);
++	to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++	const std::string request = std::string(method) + " " + path + " HTTP/1.0\r\nHost: 127.0.0.1\r\n" +
++	                            "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) +
++	                            "\r\nConnection: close\r\n\r\n" + body;
++	bool sent = connect(fd, (const struct sockaddr *)&to, sizeof(to)) == 0 &&
++	            send(fd, request.data(), request.size(), MSG_NOSIGNAL) == (ssize_t)request.size();
++	std::string raw;
++	char part[4096];
++	for (ssize_t n; sent && raw.size() < 65536 && (n = recv(fd, part, sizeof(part), 0)) > 0;) {
++		raw.append(part, (size_t)n);
++	}
++	close(fd);
++	const size_t at = raw.find("\r\n\r\n");
++	if (at == std::string::npos) {
++		return false;
++	}
++	answer = raw.substr(at + 4);
++	return true;
++}
++
++//! The value behind @p key in flat JSON from @p from on, or nullptr.
++inline const char *
++value(const char *from, const char *key)
++{
++	const std::string name = std::string("\"") + key + "\":";
++	const char *p = from == nullptr ? nullptr : strstr(from, name.c_str());
++	return p == nullptr ? nullptr : p + name.size() + strspn(p + name.size(), " ");
++}
++
++inline double
++number(const char *from, const char *key, double otherwise = 0)
++{
++	const char *v = value(from, key);
++	char *end;
++	const double n = v == nullptr ? 0 : strtod(v, &end);
++	return v == nullptr || end == v || !std::isfinite(n) ? otherwise : n;
++}
++
++inline bool
++truth(const char *from, const char *key)
++{
++	const char *v = value(from, key);
++	return v != nullptr && (strncmp(v, "true", 4) == 0 || *v == '1');
++}
++
++//! A setting of the eyes or the mouth: its name in the service, its text and its range.
++struct Setting
++{
++	const char *name, *text;
++	double low, high;
++};
++constexpr Setting kEyeSettings[] = {{"gaze_scale_x", "eyes_across", 0.4, 2.0},
++                                    {"gaze_scale_y", "eyes_up_down", 0.4, 2.0},
++                                    {"eye_open_gain", "eyes_open", 0.5, 1.5},
++                                    {"eye_wide_gain", "eyes_wide", 0.0, 1.5},
++                                    {"brow_gain", "eyes_brows", 0.2, 2.5},
++                                    {"eye_smoothing", "face_smoothing", 0.0, 0.85}};
++constexpr Setting kMouthSettings[] = {{"jaw_open_gain", "mouth_jaw", 0.2, 3.0},
++                                      {"mouth_expr_gain", "mouth_expression", 0.2, 3.0},
++                                      {"funnel_pucker_gain", "mouth_pucker", 0.2, 3.0},
++                                      {"tongue_threshold", "mouth_tongue_from", 0.02, 0.6},
++                                      {"tongue_gain", "mouth_tongue", 0.2, 5.0},
++                                      {"mouth_smoothing", "face_smoothing", 0.0, 0.85}};
++constexpr int kSettings = 6;
++struct Switch
++{
++	const char *name, *text;
++};
++constexpr Switch kEyeSwitches[] = {{"invert_gaze_x", "eyes_flip_across"},
++                                   {"invert_gaze_y", "eyes_flip_up_down"},
++                                   {"send_eyes", "eyes_send"},
++                                   {"send_face", "mouth_send"}};
++constexpr Switch kMouthSwitches[] = {{"pico_refinements", "mouth_refine"}};
++
++struct Tracker
++{
++	bool on = false;
++	int battery = 0;
++	const char *role = "body_not_calibrated"; //!< a text key
++};
++
++struct Body
++{
++	bool seen = false; //!< The service answered since the start: its tile shows.
++	struct body_status status = {};
++	Tracker trackers[3];
++	double height = 0, hz = 0;
++	int pc_ms = -1; //!< since the PC's last answer; -1: none yet
++	struct calib run = {};
++	const char *step = nullptr; //!< the calibration's last word, a text key
++	bool failed = false;        //!< that word tells of a failure
++	pid_t player = -1; //!< plays the last beep
++	double next = 0;
++};
++
++struct Face
++{
++	bool seen = false;
++	bool answers = false;
++	bool mouth = false; //!< The mouth's settings show, else the eyes'.
++	std::string state, tuning;
++	double next = 0;
++	double dragged = 0; //!< The value under a held slider.
++	int drag = -1;      //!< The slider held, an index into the shown settings.
++	double sent = 0;    //!< when the held slider's value went to the service last
++	double x0 = 0, x1 = 1; //!< the sliders' ends, as last drawn
++};
++
++inline void
++show(Body &b, const char *step, bool failed = false)
++{
++	b.step = step;
++	b.failed = failed;
++}
++
++//! Play @p which on the headset, in place of a beep still playing.
++inline void
++beep(Body &b, Beep which)
++{
++	if (b.player > 0) {
++		kill(b.player, SIGTERM);
++		waitpid(b.player, nullptr, 0);
++		b.player = -1;
++	}
++	const std::vector<int16_t> samples = beep_samples(which);
++	const size_t size = samples.size() * sizeof(samples[0]);
++	const int fd = memfd_create("pico4-beep", MFD_CLOEXEC);
++	if (fd < 0) {
++		return;
++	}
++	if (write(fd, samples.data(), size) == (ssize_t)size && lseek(fd, 0, SEEK_SET) == 0) {
++		b.player = fork();
++		if (b.player == 0) {
++			dup2(fd, STDIN_FILENO);
++			// PipeWire's player: SteamVR's sound holds the speakers, so ALSA's own finds them busy.
++			execlp("pw-cat", "pw-cat", "--playback", "--raw", "--format", "s16", "--channels", "1", "--rate",
++			       std::to_string(kBeepRate).c_str(), "--media-role", "Notification", "-", (char *)nullptr);
++			_exit(127);
++		}
++	}
++	close(fd);
++}
++
++inline void
++take_body(Body &b, bool ok, const std::string &answer)
++{
++	b.status.ok = ok;
++	if (!ok) {
++		return;
++	}
++	const char *s = answer.c_str();
++	b.seen = true;
++	b.status.connected = (int)number(s, "connected_count");
++	b.status.worker_ready = (int)number(s, "worker_ready");
++	b.status.state = (int)number(s, "wear_calib_state");
++	b.status.err = (int)number(s, "wear_calib_err");
++	b.height = number(s, "height_cm", b.height);
++	b.hz = number(s, "bones_hz");
++	b.pc_ms = (int)number(s, "pc_ack_age_ms", -1);
++	const char *p = strstr(s, "\"trackers\"");
++	for (Tracker &one : b.trackers) {
++		p = p == nullptr ? nullptr : strstr(p, "{\"id\":");
++		if (p == nullptr) {
++			break;
++		}
++		const char *role = value(p, "role_name");
++		one.on = truth(p, "connected");
++		one.battery = (int)number(p, "battery");
++		one.role = role == nullptr                             ? "body_not_calibrated"
++		           : strncmp(role, "\"left_ankle", 11) == 0  ? "body_left_ankle"
++		           : strncmp(role, "\"right_ankle", 12) == 0 ? "body_right_ankle"
++		           : strncmp(role, "\"pelvis", 7) == 0       ? "body_waist"
++		                                                       : "body_not_calibrated";
++		p++;
++	}
++}
++
++inline void
++read_body(Body &b)
++{
++	std::string answer;
++	const bool ok = ask(kBodyPort, "GET", "/status", "", answer);
++	take_body(b, ok, answer);
++}
++
++inline void
++take_face(Face &f, bool ok, const std::string &answer)
++{
++	f.answers = ok;
++	if (!ok) {
++		return;
++	}
++	f.seen = true;
++	f.state = answer;
++	const size_t at = answer.find("\"tuning\"");
++	f.tuning = at == std::string::npos ? "" : answer.substr(at);
++}
++
++inline void
++read_face(Face &f)
++{
++	std::string answer;
++	const bool ok = ask(kFacePort, "GET", "/api/state", "", answer);
++	take_face(f, ok, answer);
++}
++
++inline bool
++calibrating(const Body &b)
++{
++	return b.run.phase != CAL_IDLE;
++}
++
++//! One step of a running calibration; it goes on with the dashboard closed. True when the page changed.
++inline bool
++calibration_step(Body &b, double now)
++{
++	if (!calibrating(b)) {
++		return false;
++	}
++	std::string answer;
++	const uint64_t ms = (uint64_t)(now * 1000);
++	switch (calib_tick(&b.run, ms, &b.status)) {
++	case CEV_FORWARD:
++		show(b, "body_forward");
++		beep(b, Beep::kLook);
++		break;
++	case CEV_START:
++		ask(kBodyPort, "POST", "/calibrate/start", "{}", answer);
++		b.run.since = (uint64_t)(now_s() * 1000); // the request takes its time: the wait runs from its end
++		break;
++	case CEV_STILL:
++		show(b, "body_still");
++		beep(b, Beep::kLook);
++		break;
++	case CEV_LOOKDOWN:
++		show(b, "body_look_down");
++		beep(b, Beep::kNext);
++		break;
++	case CEV_RETRY:
++		show(b, b.status.err == 7 ? "body_lights" : "body_again");
++		beep(b, Beep::kAgain);
++		break;
++	case CEV_OK:
++		show(b, "body_calibrated");
++		beep(b, Beep::kDone);
++		break;
++	case CEV_GIVEUP:
++		ask(kBodyPort, "POST", "/calibrate/stop", "{}", answer);
++		show(b, "body_failed", true);
++		beep(b, Beep::kFailed);
++		break;
++	case CEV_NOT_READY:
++		show(b, "body_not_ready", true);
++		beep(b, Beep::kFailed);
++		break;
++	case CEV_NONE: return false;
++	}
++	return true;
++}
++
++inline void
++calibrate_or_cancel(Body &b, double now)
++{
++	std::string answer;
++	if (calibrating(b)) {
++		b.run.phase = CAL_IDLE;
++		ask(kBodyPort, "POST", "/calibrate/stop", "{}", answer);
++		show(b, "body_cancelled");
++		return;
++	}
++	read_body(b);
++	if (!b.status.ok || b.status.worker_ready != 1) {
++		show(b, "body_starting", true);
++	} else if (b.status.connected != 3) {
++		show(b, "body_turn_on", true);
++	} else {
++		calib_begin(&b.run, (uint64_t)(now * 1000));
++		show(b, "body_controllers_away");
++	}
++}
++
++/*
++ * The body: its trackers and the wearer's height on the left, the calibration on the right.
++ */
++inline void
++draw_body(cairo_t *c, const Frame &f, const Body &b, const Texts &t)
++{
++	topbar(c, f, t.our("body_title"), t.our("settings_title"), 1, kIcons, "");
++	const double gap = 24, lw = 560, rx = kPageX + lw + gap, rw = f.w - kPageX - rx, pad = 32, rh = 92;
++	group(c, kPageX, kPageY, lw, 3 * rh);
++	for (int i = 0; i < 3; i++) {
++		const Tracker &one = b.trackers[i];
++		const bool on = b.status.ok && one.on;
++		const double y = kPageY + i * rh;
++		if (i > 0) {
++			row_line(c, kPageX + pad, y, lw - 2 * pad);
++		}
++		chip(c, kPerson, kPageX + 24, y + 16, 60, on ? kGoodBg : kSurface, on ? kGoodText : kMuted);
++		char text[16];
++		snprintf(text, sizeof(text), on ? "%d%%" : "", one.battery);
++		const std::string state = on ? text : t.our("body_off");
++		const double pw = pill(c, state, kPageX + lw - pad, y + rh / 2, on ? kGood : pico4_ui::kNeutral, true);
++		snprintf(text, sizeof(text), "%d", i + 1);
++		line_mid(c, on && b.status.state == 1 ? t.our(one.role) : fill(t.our("body_tracker"), text), kPageX + 104, y + rh / 2,
++		         lw - 104 - pad - pw - 16, kBody, true, on ? kText : kMuted);
++	}
++	const double hy = kPageY + 3 * rh + gap, hh = 112;
++	group(c, kPageX, hy, lw, hh);
++	line_mid(c, t.our("body_height"), kPageX + pad, hy + hh / 2, 210, kBody, true, kText);
++	char cm[24];
++	snprintf(cm, sizeof(cm), b.height > 0 ? "%.0f cm" : "\xE2\x80\x94", b.height);
++	const double by = hy + (hh - kButtonH) / 2, plus = kPageX + lw - pad - kButtonH, minus = plus - 132 - kButtonH;
++	const bool settable = b.status.ok && !calibrating(b);
++	button(c, f, kShorter, minus, by, kButtonH, "", kSecondary, kMinus, kIcons, settable);
++	button(c, f, kTaller, plus, by, kButtonH, "", kSecondary, kPlus, kIcons, settable);
++	set(c, kText);
++	pico4_text::draw(c, cm, minus + kButtonH, hy + hh / 2 - 17, 132, kBody, true, pico4_text::kCenter);
++	// Whether it runs, and whether the PC takes it.
++	const bool runs = b.status.ok && b.status.state == 1 && b.hz > 1;
++	const bool heard = b.pc_ms >= 0 && b.pc_ms < 2000;
++	const double sy = hy + hh + 44;
++	cairo_arc(c, kPageX + 14, sy, 6, 0, 2 * M_PI);
++	set(c, runs && heard ? kGreen : kOrange);
++	cairo_fill(c);
++	line_mid(c, t.our(!runs ? "body_waits" : heard ? "body_runs" : "body_no_pc"), kPageX + 32, sy, lw - 40, kSmall, false, kMuted);
++
++	const double rhh = 3 * rh + gap + hh;
++	group(c, rx, kPageY, rw, rhh);
++	const bool busy = calibrating(b);
++	std::string head = t.our(b.step != nullptr ? b.step : "body_calibrate_title"), under;
++	if (busy && b.run.phase == CAL_READY) {
++		const double left = (double)CAL_READY_MS / 1000 - (f.now - (double)b.run.since / 1000);
++		under = fill(t.our("body_starts_in"), std::to_string((int)std::ceil(std::clamp(left, 0.0, CAL_READY_MS / 1000.0))));
++	} else if (busy) {
++		under = fill(t.our("body_try"), std::to_string(b.run.attempt) + " / " + std::to_string(CAL_ATTEMPTS));
++	}
++	set(c, b.failed ? kBadText : kText);
++	double y = kPageY + 28;
++	y += pico4_text::draw(c, head, rx + pad, y, rw - 2 * pad, 32, true) + 14;
++	set(c, kMuted);
++	if (busy) {
++		y += pico4_text::draw(c, under, rx + pad, y, rw - 2 * pad, kBody, false);
++	} else {
++		y += pico4_text::draw(c, t.our("body_how"), rx + pad, y, rw - 2 * pad, kSmall, false);
++	}
++	// What each sound says, to read before looking away.
++	const struct
++	{
++		const char *sound, *means;
++	} beeps[] = {{"body_beep_one", "body_beep_look"},
++	             {"body_beep_two", "body_beep_next"},
++	             {"body_beep_three", "body_calibrated"},
++	             {"body_beep_falling", "body_again"}};
++	y += 24;
++	for (const auto &one : beeps) {
++		line_mid(c, t.our(one.sound), rx + pad, y, 176, kSmall, true, kText);
++		line_mid(c, t.our(one.means), rx + pad + 192, y, rw - 2 * pad - 192, kSmall, false, kMuted);
++		y += 33;
++	}
++	button(c, f, kCalibrate, rx + pad, kPageY + rhh - pad - kButtonH, rw - 2 * pad, t.our(busy ? "cancel" : "body_calibrate"),
++	       busy ? kSecondary : kPrimaryKind);
++}
++
++inline void
++on_off(cairo_t *c, const Frame &f, int id, double x, double y, double w, double h, const std::string &text, bool on)
++{
++	const bool hover = f.hover == id || f.pressed == id;
++	const double sw = 64, sh = 36, sx = x + w - 32 - sw, sy = y + (h - sh) / 2;
++	line_mid(c, text, x + 32, y + h / 2, w - 64 - sw - 16, kSmall, true, hover ? kWhite : kText);
++	fill_box(c, sx, sy, sw, sh, sh / 2, on ? kPrimary : hover ? kButtonHover : kTrack);
++	cairo_arc(c, on ? sx + sw - sh / 2 : sx + sh / 2, y + h / 2, 13, 0, 2 * M_PI);
++	set(c, kWhite);
++	cairo_fill(c);
++	pico4_hits_add(f.hits, id, x, y, w, h);
++}
++
++inline const Setting *
++shown_settings(const Face &s)
++{
++	return s.mouth ? kMouthSettings : kEyeSettings;
++}
++
++/*
++ * The eyes or the mouth: their sliders on the left; what the cameras see and the switches on the right.
++ */
++inline void
++draw_face(cairo_t *c, const Frame &f, Face &s, const Texts &t)
++{
++	topbar(c, f, t.our("face_title"), t.our("settings_title"), 1, kIcons, "");
++	const double gap = 24, lw = 740, rx = kPageX + lw + gap, rw = f.w - kPageX - rx, half = (lw - 12) / 2;
++	button(c, f, kShowEyes, kPageX, kPageY, half, t.our("face_eyes"), s.mouth ? kGhost : kSecondary);
++	button(c, f, kShowMouth, kPageX + half + 12, kPageY, half, t.our("face_mouth"), s.mouth ? kSecondary : kGhost);
++	const double gy = kPageY + kButtonH + 16, rh = 80, gh = kSettings * rh;
++	group(c, kPageX, gy, lw, gh);
++	const Setting *settings = shown_settings(s);
++	s.x0 = kPageX + 320;
++	s.x1 = kPageX + lw - 120;
++	for (int i = 0; i < kSettings; i++) {
++		const Setting &one = settings[i];
++		const double y = gy + i * rh, mid = y + rh / 2;
++		if (i > 0) {
++			row_line(c, kPageX + 32, y, lw - 64);
++		}
++		const double v = s.drag == i ? s.dragged : number(s.tuning.c_str(), one.name, one.low);
++		const double knob = s.x0 + (s.x1 - s.x0) * std::clamp((v - one.low) / (one.high - one.low), 0.0, 1.0);
++		line_mid(c, t.our(one.text), kPageX + 32, mid, 260, kSmall, true, kText);
++		fill_box(c, s.x0, mid - 4, s.x1 - s.x0, 8, 4, kTrack);
++		fill_box(c, s.x0, mid - 4, knob - s.x0, 8, 4, kBlue);
++		const bool hover = f.hover == kSlider0 + i || f.pressed == kSlider0 + i;
++		cairo_arc(c, knob, mid, hover ? 19 : 16, 0, 2 * M_PI);
++		set(c, kWhite);
++		cairo_fill(c);
++		char text[16];
++		snprintf(text, sizeof(text), "%.2f", v);
++		line_mid(c, text, s.x1 + 36, mid, 80, kSmall, false, kMuted);
++		pico4_hits_add(f.hits, kSlider0 + i, s.x0 - 20, y + 4, s.x1 - s.x0 + 40, rh - 8);
++	}
++	const char *live = s.state.c_str();
++	const double vh = 176;
++	group(c, rx, kPageY, rw, vh);
++	if (!s.answers) {
++		set(c, kMuted);
++		pico4_text::draw(c, t.our("face_starting"), rx + 24, kPageY + vh / 2 - 14, rw - 48, kSmall, false, pico4_text::kCenter);
++	} else if (!s.mouth) {
++		for (int e = 0; e < 2; e++) {
++			const double x = rx + rw * (e == 0 ? 0.3 : 0.7), y = kPageY + vh / 2, r = 58;
++			const double open = std::clamp(number(live, e == 0 ? "open_l" : "open_r"), 0.0, 1.0);
++			cairo_save(c);
++			cairo_translate(c, x, y);
++			cairo_scale(c, 1, 0.12 + 0.88 * open);
++			cairo_arc(c, 0, 0, r, 0, 2 * M_PI);
++			cairo_restore(c);
++			cairo_save(c);
++			set(c, kInset);
++			cairo_fill_preserve(c);
++			cairo_clip(c);
++			cairo_arc(c, x + std::clamp(number(live, e == 0 ? "left_x" : "right_x"), -1.0, 1.0) * 34,
++			          y - std::clamp(number(live, e == 0 ? "left_y" : "right_y"), -1.0, 1.0) * 34, 20, 0, 2 * M_PI);
++			set(c, kBlue);
++			cairo_fill(c);
++			cairo_restore(c);
++		}
++	} else {
++		const struct
++		{
++			const char *text;
++			double v;
++		} bars[] = {{"mouth_jaw", number(live, "jaw_open")},
++		            {"mouth_smile", (number(live, "smile_l") + number(live, "smile_r")) / 2},
++		            {"mouth_tongue", number(live, "tongue_out")}};
++		for (int i = 0; i < 3; i++) {
++			const double y = kPageY + 40 + i * 48;
++			line_mid(c, t.our(bars[i].text), rx + 32, y, 150, kSmall, false, kMuted);
++			fill_box(c, rx + 196, y - 6, rw - 228, 12, 6, kTrack);
++			fill_box(c, rx + 196, y - 6, std::max(12.0, (rw - 228) * std::clamp(bars[i].v, 0.0, 1.0)), 12, 6, kBlue);
++		}
++	}
++	const Switch *switches = s.mouth ? kMouthSwitches : kEyeSwitches;
++	const int count = s.mouth ? 1 : 4;
++	const double oy = kPageY + vh + 16, oh = 72;
++	group(c, rx, oy, rw, count * oh);
++	for (int i = 0; i < count; i++) {
++		if (i > 0) {
++			row_line(c, rx + 32, oy + i * oh, rw - 64);
++		}
++		on_off(c, f, kSwitch0 + i, rx, oy + i * oh, rw, oh, t.our(switches[i].text), truth(s.tuning.c_str(), switches[i].name));
++	}
++	// Under the switches: the resting face (the mouth's), and everything as it was at first.
++	double by = oy + count * oh + 16;
++	if (s.mouth) {
++		const bool stored = truth(s.tuning.c_str(), "has_neutral_cal");
++		button(c, f, kRestFace, rx, by, rw, t.our("mouth_rest"), kPrimaryKind, stored ? kCheck : kIcons, kIcons, s.answers);
++		by += kButtonH + 12;
++		button(c, f, kRestClear, rx, by, rw, t.our("mouth_rest_clear"), kSecondary, kIcons, kIcons, s.answers && stored);
++		by += kButtonH + 12;
++	}
++	button(c, f, kReset, rx, by, rw, t.our("face_reset"), kSecondary, kIcons, kIcons, s.answers);
++}
++
++//! The value under the laser at @p x of the slider held.
++inline double
++slider_value(const Face &s, double x)
++{
++	const Setting &one = shown_settings(s)[s.drag];
++	return one.low + (one.high - one.low) * std::clamp((x - s.x0) / (s.x1 - s.x0), 0.0, 1.0);
++}
++
++inline void
++send_setting(Face &s, const char *name, const std::string &to)
++{
++	std::string answer;
++	ask(kFacePort, "POST", "/api/tuning", std::string("{\"") + name + "\":" + to + "}", answer);
++}
++
++//! A press or a move with a slider held, and letting go of it.
++inline void
++drag(Face &s, double x, double now, bool last)
++{
++	s.dragged = slider_value(s, x);
++	if (last || now - s.sent >= 0.1) {
++		char text[32];
++		snprintf(text, sizeof(text), "%.3f", s.dragged);
++		send_setting(s, shown_settings(s)[s.drag].name, text);
++		s.sent = now;
++	}
++	if (last) {
++		s.drag = -1;
++		read_face(s);
++	}
++}
++
++//! What a control of these pages does once let go on.
++inline void
++act(int id, Body &b, Face &s, double now)
++{
++	std::string answer;
++	const char *reset = id == kRestFace ? "/api/calibrate-neutral" : id == kRestClear ? "/api/clear-neutral" : "/api/reset";
++	if (id == kCalibrate) {
++		calibrate_or_cancel(b, now);
++	} else if (id == kShorter || id == kTaller) {
++		char text[48];
++		snprintf(text, sizeof(text), "{\"height_cm\":%.1f}", std::clamp(b.height + (id == kTaller ? 1 : -1), 100.0, 230.0));
++		ask(kBodyPort, "POST", "/config", text, answer);
++		read_body(b);
++	} else if (id == kShowEyes || id == kShowMouth) {
++		s.mouth = id == kShowMouth;
++	} else if (id == kRestFace || id == kRestClear || id == kReset) {
++		ask(kFacePort, "POST", reset, "{}", answer);
++		read_face(s);
++	} else if (id >= kSwitch0 && id < kSwitch0 + (s.mouth ? 1 : 4)) {
++		const char *name = (s.mouth ? kMouthSwitches : kEyeSwitches)[id - kSwitch0].name;
++		send_setting(s, name, truth(s.tuning.c_str(), name) ? "false" : "true");
++		read_face(s);
++	}
++}
++
++} // namespace pico4_tracking
+diff --git a/phoenix/pico4-monado/pico4_ui.hpp b/phoenix/pico4-monado/pico4_ui.hpp
+index 1e1bb0e..59f1d56 100644
+--- a/phoenix/pico4-monado/pico4_ui.hpp
++++ b/phoenix/pico4-monado/pico4_ui.hpp
+@@ -84,7 +84,8 @@ hover_ring(cairo_t *c, double x, double y, double w, double h, double r)
+ enum Icon
+ {
+ 	kRight, kLeft, kUp, kCheck, kDownload, kInfo, kAlert, kRefresh, kLock, kEye, kWifi, kController, kLenses,
+-	kStick, kStickV, kTrigger, kButtonIcon, kPlay, kMinus, kPlus, kIcons,
++	kStick, kStickV, kTrigger, kButtonIcon, kPlay, kMinus, kPlus, kPerson, kSmile,
++	kIcons,
+ };
+ 
+ inline const char *
+@@ -111,6 +112,8 @@ icon_path(Icon i)
+ 	    "M8 5.5v13l10.5-6.5Z",
+ 	    "M5 12h14",
+ 	    "M12 5v14M5 12h14",
++	    "M12 2.5a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4ZM5.5 9.5h13M12 9.5v5.5M12 15l-3.5 6.5M12 15l3.5 6.5",
++	    "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9 9.5v.01M15 9.5v.01M8 14a4.8 4.8 0 0 0 8 0",
+ 	};
+ 	return paths[i];
+ }
+diff --git a/phoenix/pico4-monado/test_pico4_body_calib.c b/phoenix/pico4-monado/test_pico4_body_calib.c
+new file mode 100644
+index 0000000..e074f01
+--- /dev/null
++++ b/phoenix/pico4-monado/test_pico4_body_calib.c
+@@ -0,0 +1,72 @@
++/* SPDX-License-Identifier: BSL-1.0 */
++#include <assert.h>
++#include <stdio.h>
++#include "pico4_body_calib.h"
++
++static struct calib c;
++static uint64_t now;
++
++/* Tick every 50 ms until an event or ms elapsed. */
++static enum calib_event run(uint64_t ms, struct body_status s) {
++    for (uint64_t end = now + ms; now < end;) {
++        now += 50;
++        enum calib_event e = calib_tick(&c, now, &s);
++        if (e != CEV_NONE) return e;
++    }
++    return CEV_NONE;
++}
++
++int main(void) {
++    const struct body_status idle = { true, 3, 1, 0, 0 }, step1 = { true, 3, 1, 11, 11 },
++        still = { true, 3, 1, 12, 12 }, nolight = { true, 3, 1, 7, 7 }, good = { true, 3, 1, 1, 1 },
++        two = { true, 2, 1, 0, 0 }, down = { false, 3, 1, 1, 1 };
++
++    /* A stale success from last time must not end the new run early. */
++    calib_begin(&c, now);
++    assert(run(9900, good) == CEV_NONE);
++    assert(run(200, good) == CEV_FORWARD);
++    assert(run(3100, good) == CEV_START);
++    assert(calib_tick(&c, now + 100, &good) == CEV_NONE);
++    assert(run(1000, idle) == CEV_NONE);
++    /* Prompts are given once each. */
++    assert(run(1000, still) == CEV_STILL && run(500, still) == CEV_NONE);
++    assert(run(1000, step1) == CEV_LOOKDOWN && run(500, step1) == CEV_NONE);
++    /* Lights not seen, then success on the retry. */
++    assert(run(500, nolight) == CEV_RETRY);
++    assert(run(3100, nolight) == CEV_FORWARD && c.attempt == 2);
++    assert(run(3100, nolight) == CEV_START);
++    assert(run(900, nolight) == CEV_NONE);
++    assert(run(1500, step1) == CEV_LOOKDOWN);
++    assert(run(500, good) == CEV_OK && c.phase == CAL_IDLE);
++    assert(run(30000, good) == CEV_NONE);
++
++    /* The worker succeeds after it reported a failure: no other try, before or after the next prompt. */
++    calib_begin(&c, now);
++    assert(run(11000, idle) == CEV_FORWARD && run(3100, idle) == CEV_START);
++    assert(run(1500, nolight) == CEV_RETRY);
++    assert(run(1000, nolight) == CEV_NONE);
++    assert(run(100, good) == CEV_OK && c.phase == CAL_IDLE);
++    calib_begin(&c, now);
++    assert(run(11000, idle) == CEV_FORWARD && run(3100, idle) == CEV_START);
++    assert(run(1500, nolight) == CEV_RETRY && run(3100, nolight) == CEV_FORWARD);
++    assert(run(1000, down) == CEV_NONE);
++    assert(run(100, good) == CEV_OK && c.phase == CAL_IDLE);
++
++    /* Gives up after the last attempt, also when bodyd stops answering. */
++    calib_begin(&c, now);
++    assert(run(11000, idle) == CEV_FORWARD);
++    for (int i = 1; i <= CAL_ATTEMPTS; i++) {
++        assert(run(3100, idle) == CEV_START);
++        assert(run(16000, i % 2 ? down : idle) == (i < CAL_ATTEMPTS ? CEV_RETRY : CEV_GIVEUP));
++        if (i < CAL_ATTEMPTS) assert(run(3100, idle) == CEV_FORWARD);
++    }
++    assert(c.phase == CAL_IDLE);
++
++    /* Missing tracker or no bodyd: never starts. */
++    calib_begin(&c, now);
++    assert(run(11000, two) == CEV_NOT_READY && c.phase == CAL_IDLE);
++    calib_begin(&c, now);
++    assert(run(11000, down) == CEV_NOT_READY);
++    puts("test_calib OK");
++    return 0;
++}
+diff --git a/phoenix/pico4-monado/test_pico4_settings.c b/phoenix/pico4-monado/test_pico4_settings.c
+index 3651ca4..b32a1fb 100644
+--- a/phoenix/pico4-monado/test_pico4_settings.c
++++ b/phoenix/pico4-monado/test_pico4_settings.c
+@@ -23,8 +23,8 @@ static int failures;
+ int
+ main(void)
+ {
+-	// The tab's home and its four pages.
+-	EXPECT(PICO4_SETTINGS_HOME == 0 && PICO4_SETTINGS_PAGES == 5);
++	// The tab's home and its six pages.
++	EXPECT(PICO4_SETTINGS_HOME == 0 && PICO4_SETTINGS_PAGES == 7);
+ 
+ 	// The About page's versions: the image's version file, and a package's from pacman's database.
+ 	char v[64];
+diff --git a/tests/test_onboarding_texts.py b/tests/test_onboarding_texts.py
+index 3752750..242de8c 100644
+--- a/tests/test_onboarding_texts.py
++++ b/tests/test_onboarding_texts.py
+@@ -37,7 +37,7 @@ class Texts(unittest.TestCase):
+     def test_every_key_the_panel_uses_is_in_english_and_every_text_is_used(self) -> None:
+         source = "".join(
+             (RECIPE / name).read_text(encoding="utf-8")
+-            for name in ("pico4-onboarding.cpp", "overpressure-settings.cpp", "pico4_pair_ui.hpp")
++            for name in ("pico4-onboarding.cpp", "overpressure-settings.cpp", "pico4_pair_ui.hpp", "pico4_tracking_pages.hpp")
+         )
+         english = self.languages["english"]
+         self.assertFalse(set(re.findall(r'our\("([a-z_]+)"\)', source)) - set(english), "keys without English text")

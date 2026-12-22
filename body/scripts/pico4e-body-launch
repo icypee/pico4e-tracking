@@ -1,0 +1,77 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Launch a Swift 2.0 Bionic worker inside a private mount namespace sharing
+# /usr/lib/pico4-stock-slam (read-only), factory calibration, and locally
+# extracted Swift 2.0 runtime assets in /var/lib/pico4e/swift.
+# Zero modifications to /usr.
+set -euo pipefail
+
+r=/run/pico4e-body-root
+cal=/usr/share/qcom/pico4/calibration/pvr
+slam=/usr/lib/pico4-stock-slam
+swift=/var/lib/pico4e/swift
+state=/var/lib/pico4e/swift-state
+
+mkdir -p "$r" "$state"
+exec unshare -m --propagation private /bin/bash -c '
+    set -e
+    r=$1 cal=$2 slam=$3 swift=$4 state=$5
+    shift 5
+
+    mount -t tmpfs -o mode=0755 tmpfs "$r"
+    mkdir -p "$r/system" "$r/vendor" "$r/pico4" "$r/swift" \
+             "$r/dev" "$r/proc" "$r/sys" "$r/tmp" \
+             "$r/data/local/tmp" "$r/data/local/sensor" \
+             "$r/data/misc/pxr/swift" \
+             "$r/data/misc/user/0" \
+             "$r/data/syslog/monitor/algrithm" \
+             "$r/data/syslog/monitor/fatal" \
+             "$r/data/syslog/slardar" \
+             "$r/mnt/vendor/persist/pvr" "$r/mnt/vendor/pvr" \
+             "$r/mnt/vendor/factory/pvr"
+
+    # Build /system with tmpfs overlay on /system/etc so we can add AlgSwift & pxr/sensor
+    mount -t tmpfs -o mode=0755 tmpfs "$r/system"
+    mkdir -p "$r/system/bin" "$r/system/lib64" "$r/system/etc/pvr" \
+             "$r/system/etc/pxr/sensor" "$r/system/etc/pxr/vst" "$r/system/etc/AlgSwift"
+    mount --rbind "$slam/system/bin" "$r/system/bin"
+    mount --rbind "$slam/system/lib64" "$r/system/lib64"
+    mount --rbind "$slam/system/etc/pvr" "$r/system/etc/pvr"
+    mount --rbind "$slam/system/etc/pxr/vst" "$r/system/etc/pxr/vst"
+    for f in "$slam/system/etc/pxr"/*.json.cpt; do
+        [ -f "$f" ] && cp -a "$f" "$r/system/etc/pxr/"
+    done
+    mount --rbind "$swift/etc/AlgSwift" "$r/system/etc/AlgSwift"
+    mount --rbind "$swift/etc/pxr/sensor" "$r/system/etc/pxr/sensor"
+    ln -s /system/etc "$r/etc"
+
+    mount --rbind "$slam/vendor" "$r/vendor"
+    mount --rbind "$slam/pico4" "$r/pico4"
+    mount --bind  "$swift" "$r/swift"
+    mount --rbind /dev "$r/dev"
+    mount -t proc proc "$r/proc"
+    mount --rbind /sys "$r/sys"
+    mount --bind  "$cal" "$r/mnt/vendor/persist/pvr"
+    mount --bind  "$cal" "$r/mnt/vendor/pvr"
+    mount --bind  "$cal" "$r/mnt/vendor/factory/pvr"
+    mount --bind  "$state" "$r/data/misc/pxr/swift"
+    ln -sf /system/etc/pxr/sensor/p5p_idlist_swift/SwiftHashIDlist.csv \
+           "$r/data/local/sensor/SwiftHashIDlist.csv"
+
+    worker="$1"
+    shift
+
+    # Pin ByteNN CPU inference onto big Kryo 585 cores (4-7).
+    # Preload libminiglog.so so libpico_controller_tracking.pxr.so resolves
+    # _Unwind_Resume (mirroring pvrtrackingservice where libSlam loads it first).
+    extra_env=()
+    [ -n "${PICO4_SLAMD_LOG_FD:-}" ] && extra_env+=("PICO4_SLAMD_LOG_FD=${PICO4_SLAMD_LOG_FD}")
+    [ -n "${PICO4_SLAMD_DEBUG:-}" ]  && extra_env+=("PICO4_SLAMD_DEBUG=${PICO4_SLAMD_DEBUG}")
+
+    exec taskset -c 4-7 env -i PATH=/system/bin \
+        LD_LIBRARY_PATH=/swift/lib64:/pico4:/system/lib64/bootstrap:/system/lib64 \
+        LD_PRELOAD=/pico4/libpico4-slam-stubs.so:/pico4/libpico4-fastrpc-bridge.so:/system/lib64/libminiglog.so \
+        "ADSP_LIBRARY_PATH=/system/lib64;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/swift/lib64" \
+        "${extra_env[@]}" \
+        /usr/bin/chroot "$r" /system/bin/bootstrap/linker64 "$worker" "$@"
+' pico4e-body "$r" "$cal" "$slam" "$swift" "$state" "$@"

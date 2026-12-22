@@ -1,0 +1,362 @@
+diff --git a/phoenix/pico4-vrlink/PKGBUILD b/phoenix/pico4-vrlink/PKGBUILD
+index 16ce244..6d473f5 100644
+--- a/phoenix/pico4-vrlink/PKGBUILD
++++ b/phoenix/pico4-vrlink/PKGBUILD
+@@ -1,27 +1,35 @@
+ # Steam Link's client (SteamVR's vrlink) with the PICO 4's controllers.
+ # vrlink is the Steam Frame's client and sends input only for the Frame's controllers: this library,
+ # preloaded into vrlink by its launcher, has it pack ours as the Frame's and tell the PC they are
+-# PICO 4 controllers, in the input layout and at the pose the PC's driver reads for those.
++# PICO 4 controllers, in the input layout and at the pose the PC's driver reads for those. It also
++# keeps vrlink from locking up when it flushes the video decoder.
+ pkgname=pico4-vrlink
+-pkgver=2026.11.22
++pkgver=2026.12.22
+ pkgrel=1
+ arch=(aarch64)
+ url="https://github.com/ValveSoftware/openvr"
+ license=(BSL-1.0)
+ depends=(glibc)
+-source=(pico4-vrlink-compat.c test_pico4_vrlink_compat.c)
++source=(pico4-vrlink-compat.c pico4-vrlink-decoder.c test_pico4_vrlink_compat.c test_pico4_vrlink_decoder.c)
+ sha256sums=('eb7e4000ed51190b400d508a0967e52489acaf014507ed7290d209e9a998e10a'
+-            '5b7feb2a4ce4be5d47ff943efb433747fb7f3e172937939a80206abdb94099b8')
++            '2ba1ed0b10cf42e6930dc97e3080e5abd3e6c169c6e293822ea24d03b0bb0f72'
++            '5b7feb2a4ce4be5d47ff943efb433747fb7f3e172937939a80206abdb94099b8'
++            'b62664bdeddb9970e3f2c15f7a6e7527f299cbdc1d5ef7726b537b4c5761b247')
+ 
+ build() {
+   ${CC:-cc} $CFLAGS -std=c11 -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden $LDFLAGS \
+-    -o libpico4-vrlink-compat.so pico4-vrlink-compat.c -ldl
+-  # The test runs here because build/packages.sh uses --nocheck: the layer in front of a fake
+-  # OpenVR, as vrlink loads it.
++    -o libpico4-vrlink-compat.so pico4-vrlink-compat.c pico4-vrlink-decoder.c -ldl
++  # The tests run here because build/packages.sh uses --nocheck: the layer in front of a fake
++  # OpenVR and of a fake decoder, as vrlink loads it.
+   ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fPIC -shared -DFAKE_OPENVR -o libfakeopenvr.so test_pico4_vrlink_compat.c
+   ${CC:-cc} -std=c11 -Wall -Wextra -Werror -o test_pico4_vrlink_compat test_pico4_vrlink_compat.c \
+     -Wl,--no-as-needed -L. -lpico4-vrlink-compat -lfakeopenvr -lm -Wl,-rpath,"$PWD"
+   ./test_pico4_vrlink_compat
++  ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fPIC -shared -DFAKE_DECODER -o libfakedecoder.so \
++    test_pico4_vrlink_decoder.c -lpthread
++  ${CC:-cc} -std=c11 -Wall -Wextra -Werror -o test_pico4_vrlink_decoder test_pico4_vrlink_decoder.c \
++    -Wl,--no-as-needed -L. -lpico4-vrlink-compat -lfakedecoder -lpthread -Wl,-rpath,"$PWD"
++  ./test_pico4_vrlink_decoder
+ }
+ 
+ package() {
+diff --git a/phoenix/pico4-vrlink/pico4-vrlink-decoder.c b/phoenix/pico4-vrlink/pico4-vrlink-decoder.c
+new file mode 100644
+index 0000000..735e4de
+--- /dev/null
++++ b/phoenix/pico4-vrlink/pico4-vrlink-decoder.c
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: BSL-1.0
++/*
++ * Keeps vrlink from locking up when it flushes the video decoder.
++ *
++ * vrlink opens the decoder in blocking mode. Its media thread waits for a finished OUTPUT buffer
++ * with epoll, then takes a mutex and dequeues it. Its receive thread flushes the decoder after a
++ * stream error (STREAMOFF, STREAMON) under the same mutex. When the flush comes between the media
++ * thread's epoll and its mutex, the buffer is gone, and VIDIOC_DQBUF waits for the next one with the
++ * mutex held, which the receive thread needs to queue it: the stream stops for good.
++ *
++ * Here the decoder is non-blocking, and that dequeue returns at once with a buffer the flush already
++ * gave back, as vrlink's own bookkeeping has it after a flush. Every other call passes through.
++ */
++#define _GNU_SOURCE
++
++#include <dlfcn.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/videodev2.h>
++#include <stdarg.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++#define EXPORT __attribute__((visibility("default")))
++
++//! How long a dequeue of a picture still waits (milliseconds): after a source change the next one comes.
++#define CAPTURE_WAIT_MS 500
++
++static int (*real_ioctl)(int, unsigned long, void *);
++
++//! The decoder's OUTPUT queue. vrlink runs one decoder at a time and uses this queue under one mutex.
++static struct
++{
++	int fd;
++	unsigned count;
++	bool queued[VIDEO_MAX_FRAME]; // held by the driver
++} g_output = {.fd = -1};
++
++__attribute__((constructor)) static void
++find_ioctl(void)
++{
++	real_ioctl = (int (*)(int, unsigned long, void *))dlsym(RTLD_NEXT, "ioctl");
++}
++
++static int
++dequeue_output(int fd, struct v4l2_buffer *buffer)
++{
++	int result = real_ioctl(fd, VIDIOC_DQBUF, buffer);
++	if (fd != g_output.fd || (result != 0 && errno != EAGAIN)) {
++		return result;
++	}
++	if (result == 0) {
++		if (buffer->index < VIDEO_MAX_FRAME) {
++			g_output.queued[buffer->index] = false;
++		}
++		return 0;
++	}
++	// The last free one: vrlink fills the first free buffer, so this is the least likely to be in use.
++	for (unsigned i = g_output.count; i-- > 0;) {
++		if (!g_output.queued[i]) {
++			buffer->index = i;
++			fprintf(stderr, "pico4-vrlink-decoder: a flush took the finished buffer\n");
++			return 0;
++		}
++	}
++	errno = EAGAIN;
++	return -1;
++}
++
++static int
++dequeue_capture(int fd, struct v4l2_buffer *buffer)
++{
++	for (int ms = 0;; ms += 2) {
++		int result = real_ioctl(fd, VIDIOC_DQBUF, buffer);
++		if (result == 0 || errno != EAGAIN || ms >= CAPTURE_WAIT_MS) {
++			return result;
++		}
++		usleep(2000);
++	}
++}
++
++EXPORT int
++ioctl(int fd, unsigned long request, ...)
++{
++	va_list args;
++	va_start(args, request);
++	void *arg = va_arg(args, void *);
++	va_end(args);
++	if (real_ioctl == NULL) {
++		find_ioctl();
++	}
++
++	if (request == VIDIOC_DQBUF) {
++		struct v4l2_buffer *buffer = arg;
++		if (buffer->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
++			return dequeue_output(fd, buffer);
++		}
++		if (buffer->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
++			return dequeue_capture(fd, buffer);
++		}
++	} else if (request == VIDIOC_STREAMON) {
++		int flags = fcntl(fd, F_GETFL);
++		if (flags >= 0 && !(flags & O_NONBLOCK)) {
++			fcntl(fd, F_SETFL, flags | O_NONBLOCK);
++		}
++	}
++
++	int result = real_ioctl(fd, request, arg);
++	if (result != 0) {
++		return result;
++	}
++	if (request == VIDIOC_QBUF) {
++		const struct v4l2_buffer *buffer = arg;
++		if (buffer->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE && fd == g_output.fd && buffer->index < VIDEO_MAX_FRAME) {
++			g_output.queued[buffer->index] = true;
++		}
++	} else if (request == VIDIOC_REQBUFS) {
++		const struct v4l2_requestbuffers *buffers = arg;
++		if (buffers->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
++			memset(g_output.queued, 0, sizeof(g_output.queued));
++			g_output.fd = fd;
++			g_output.count = buffers->count < VIDEO_MAX_FRAME ? buffers->count : VIDEO_MAX_FRAME;
++		}
++	} else if (request == VIDIOC_STREAMOFF && *(const int *)arg == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE && fd == g_output.fd) {
++		memset(g_output.queued, 0, sizeof(g_output.queued));
++	}
++	return result;
++}
+diff --git a/phoenix/pico4-vrlink/test_pico4_vrlink_decoder.c b/phoenix/pico4-vrlink/test_pico4_vrlink_decoder.c
+new file mode 100644
+index 0000000..286e8b8
+--- /dev/null
++++ b/phoenix/pico4-vrlink/test_pico4_vrlink_decoder.c
+@@ -0,0 +1,173 @@
++// SPDX-License-Identifier: BSL-1.0
++/*
++ * pico4-vrlink-decoder against a fake decoder: built once with -DFAKE_DECODER as the library the
++ * layer finds behind it (RTLD_NEXT, as libc's ioctl), with the queue rules of the kernel's videobuf2,
++ * once as the test, linked to the layer first. The test runs vrlink's two threads around one flush,
++ * in the order that locks them up; without the layer it fails.
++ */
++#define _GNU_SOURCE
++
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/videodev2.h>
++#include <pthread.h>
++#include <semaphore.h>
++#include <stdarg.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <time.h>
++#include <unistd.h>
++
++#define OUTPUT V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE
++#define CAPTURE V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE
++
++//! The hardware finishes a buffer of the queue @p type.
++void fake_finish(int type, int index);
++
++#ifdef FAKE_DECODER
++
++static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t g_changed = PTHREAD_COND_INITIALIZER;
++//! Finished buffers, oldest first: 0 CAPTURE, 1 OUTPUT.
++static struct
++{
++	int finished[64];
++	int count;
++	bool on;
++} g_queues[2];
++
++void
++fake_finish(int type, int index)
++{
++	pthread_mutex_lock(&g_lock);
++	g_queues[type == OUTPUT].finished[g_queues[type == OUTPUT].count++] = index;
++	pthread_cond_broadcast(&g_changed);
++	pthread_mutex_unlock(&g_lock);
++}
++
++int
++ioctl(int fd, unsigned long request, ...)
++{
++	va_list args;
++	va_start(args, request);
++	void *arg = va_arg(args, void *);
++	va_end(args);
++	int error = 0;
++	pthread_mutex_lock(&g_lock);
++	if (request == VIDIOC_STREAMON || request == VIDIOC_STREAMOFF) {
++		int k = *(int *)arg == OUTPUT;
++		g_queues[k].on = request == VIDIOC_STREAMON;
++		if (!g_queues[k].on) {
++			g_queues[k].count = 0;
++		}
++		pthread_cond_broadcast(&g_changed);
++	} else if (request == VIDIOC_DQBUF) {
++		struct v4l2_buffer *buffer = arg;
++		int k = buffer->type == OUTPUT;
++		while (g_queues[k].count == 0 && g_queues[k].on && !(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
++			pthread_cond_wait(&g_changed, &g_lock);
++		}
++		if (g_queues[k].count == 0) {
++			error = g_queues[k].on ? EAGAIN : EINVAL;
++		} else {
++			buffer->index = (unsigned)g_queues[k].finished[0];
++			g_queues[k].count--;
++			memmove(g_queues[k].finished, g_queues[k].finished + 1, (size_t)g_queues[k].count * sizeof(int));
++		}
++	}
++	pthread_mutex_unlock(&g_lock);
++	errno = error;
++	return error == 0 ? 0 : -1;
++}
++
++#else
++
++#define BUFFERS 16
++
++static int g_fd;
++static pthread_mutex_t g_codec = PTHREAD_MUTEX_INITIALIZER; // vrlink's
++static sem_t g_polled, g_flushing;
++static int g_dequeued = -1;
++
++static void
++check(const char *what, bool ok)
++{
++	if (!ok) {
++		fprintf(stderr, "FAIL %s\n", what);
++		_exit(1); // a locked-up thread may still hold the mutex
++	}
++}
++
++//! VIDIOC_QBUF or VIDIOC_DQBUF: the buffer's index, or -1.
++static int
++buffer(unsigned long request, int type, int index)
++{
++	struct v4l2_plane plane = {0};
++	struct v4l2_buffer b = {.type = (unsigned)type, .index = (unsigned)index, .length = 1};
++	b.m.planes = &plane;
++	return ioctl(g_fd, request, &b) == 0 ? (int)b.index : -1;
++}
++
++static void
++stream(unsigned long request, int type)
++{
++	check("stream on or off", ioctl(g_fd, request, &type) == 0);
++}
++
++static void *
++media_thread(void *arg)
++{
++	(void)arg;
++	sem_post(&g_polled); // epoll saw the finished buffer
++	sem_wait(&g_flushing);
++	pthread_mutex_lock(&g_codec); // until the flush is over
++	g_dequeued = buffer(VIDIOC_DQBUF, OUTPUT, 0);
++	pthread_mutex_unlock(&g_codec);
++	return NULL;
++}
++
++int
++main(void)
++{
++	struct v4l2_requestbuffers request = {.count = BUFFERS, .type = OUTPUT};
++	g_fd = open("/dev/null", O_RDWR);
++	sem_init(&g_polled, 0, 0);
++	sem_init(&g_flushing, 0, 0);
++	check("buffers", ioctl(g_fd, VIDIOC_REQBUFS, &request) == 0);
++	stream(VIDIOC_STREAMON, OUTPUT);
++	stream(VIDIOC_STREAMON, CAPTURE);
++
++	// Decoding as usual: each queue returns the buffer the hardware finished.
++	for (int i = 0; i < BUFFERS; i++) {
++		buffer(VIDIOC_QBUF, OUTPUT, i);
++	}
++	fake_finish(OUTPUT, 1);
++	check("finished OUTPUT buffer", buffer(VIDIOC_DQBUF, OUTPUT, 0) == 1);
++	fake_finish(CAPTURE, 7);
++	check("finished CAPTURE buffer", buffer(VIDIOC_DQBUF, CAPTURE, 0) == 7);
++	buffer(VIDIOC_QBUF, OUTPUT, 1);
++	check("no buffer free", buffer(VIDIOC_DQBUF, OUTPUT, 0) == -1);
++
++	// A flush between the media thread's epoll and its mutex.
++	pthread_t media;
++	fake_finish(OUTPUT, 0);
++	pthread_mutex_lock(&g_codec);
++	pthread_create(&media, NULL, media_thread, NULL);
++	sem_wait(&g_polled);
++	stream(VIDIOC_STREAMOFF, OUTPUT);
++	stream(VIDIOC_STREAMON, OUTPUT);
++	sem_post(&g_flushing);
++	pthread_mutex_unlock(&g_codec);
++	struct timespec until;
++	clock_gettime(CLOCK_REALTIME, &until);
++	until.tv_sec += 2;
++	check("the dequeue returns after a flush", pthread_timedjoin_np(media, NULL, &until) == 0);
++	check("it returns a free buffer", g_dequeued == BUFFERS - 1);
++	printf("pico4-vrlink-decoder: ok\n");
++	return 0;
++}
++
++#endif

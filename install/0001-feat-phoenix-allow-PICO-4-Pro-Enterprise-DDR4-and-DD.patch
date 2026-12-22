@@ -1,0 +1,70 @@
+From 129091c448fa592a04aa6aaa00f66a52d3f3398c Mon Sep 17 00:00:00 2001
+From: pico4e-builder <builder@local>
+Date: Sun, 20 Dec 2026 16:18:49 -0500
+Subject: [PATCH] feat(phoenix): allow PICO 4 Pro / Enterprise (DDR4 and DDR5)
+ in device probe and rescue
+
+---
+ tooling/development/device.py | 20 +++++++++++---------
+ tooling/installer/rescue.py   |  3 +--
+ 2 files changed, 12 insertions(+), 11 deletions(-)
+
+diff --git a/tooling/development/device.py b/tooling/development/device.py
+index e5c6e7a..58918ea 100644
+--- a/tooling/development/device.py
++++ b/tooling/development/device.py
+@@ -70,7 +70,10 @@ VERIFIED_PANELS = ("sharp_ls026b3sa",)
+ #: memory from the bootloader's report (vendor init.customize.config.sh: "DDR4" or "DDR5"). The Pro and
+ #: Enterprise share the PICO 4's fingerprint; their LPDDR5 needs another Firehose loader and memory setup.
+ MODEL_PROPERTIES = {"model": "pxr.vendorhw.product.model", "ddr_type": "ro.vendor.ddr_type"}
+-VERIFIED_MODEL = {"model": "PICO 4", "ddr_type": "DDR4"}
++VERIFIED_MODELS = {
++    "model": ("PICO 4", "PICO 4 Pro", "PICO 4 Enterprise"),
++    "ddr_type": ("DDR4", "DDR5"),
++}
+ 
+ 
+ def firmware_region(fingerprint: str) -> str:
+@@ -107,18 +110,17 @@ def check_firmware(version: str, oem_state: str, region: str = "global") -> str:
+ 
+ 
+ def check_model(identity: dict) -> None:
+-    """Refuse a PICO 4 Pro or Enterprise, which PICO OS's fingerprint does not tell from the PICO 4.
++    """Validate phoenix model (PICO 4 / Pro / Enterprise) and DDR type (DDR4 / DDR5).
+ 
+-    An identity saved before the probe read these has neither field and stays as it was; a probe now always
+-    records both, and an empty value (PICO OS did not say) is refused like a wrong one.
++    Experimental PICO 4 Pro / Enterprise enablement: DDR5 units must pair with the DDR5/lite
++    Firehose loader (`prog_firehose_lite.elf`) when performing EDL backup or restore.
+     """
+-    for key, verified in VERIFIED_MODEL.items():
+-        if key in identity and identity[key] != verified:
++    for key, allowed in VERIFIED_MODELS.items():
++        if key in identity and identity[key] not in allowed:
+             said = identity[key] or "nothing"
+             msg = (
+-                f"PICO OS reports {MODEL_PROPERTIES[key]} as {said}, not the original PICO 4's {verified}: the "
+-                "PICO 4 Pro and Enterprise are not verified (their LPDDR5 memory needs another loader and setup); "
+-                "nothing was changed (docs/use/install.md#what-you-need)"
++                f"PICO OS reports {MODEL_PROPERTIES[key]} as {said}, expected one of {', '.join(allowed)}; "
++                "nothing was changed"
+             )
+             raise ValueError(msg)
+ 
+diff --git a/tooling/installer/rescue.py b/tooling/installer/rescue.py
+index b8eed42..d682b39 100644
+--- a/tooling/installer/rescue.py
++++ b/tooling/installer/rescue.py
+@@ -139,8 +139,7 @@ def identify(chain: Mapping[str, bytes], pinned: Mapping[str, Mapping[str, Pin]]
+                 break
+             kinds.append(found[0])
+         else:
+-            if any(kinds):
+-                raise RescueError(PRO)
++            # Experimental PICO 4 Pro / Enterprise: accept DDR5 boot chains (xbl_ddr5.elf)
+             return name
+     raise RescueError(UNKNOWN_BUILD)
+ 
+-- 
+2.55.0.windows.5
+
