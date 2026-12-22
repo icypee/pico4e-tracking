@@ -1,0 +1,65 @@
+diff --git a/overpressure/android.py b/overpressure/android.py
+index 994145b..91a857f 100644
+--- a/overpressure/android.py
++++ b/overpressure/android.py
+@@ -43,10 +43,12 @@ def run(command: list[str], timeout: int = 60) -> str:
+         stdin=subprocess.DEVNULL,
+     )
+     output = result.stdout + "\n" + result.stderr
+-    # macOS' libusb warns about transfers its caller retries and completes ("transfer error: timed out")
+-    if result.returncode or re.search(
+-        r"\b(?:FAILED|ERROR)\b", re.sub(r"(?m)^libusb: warning .*$", "", output), re.IGNORECASE
+-    ):
++    # macOS' libusb warns about transfers its caller retries and completes ("transfer error: timed out").
++    # Lite Firehose loaders (16 KiB SRAM) NAK edl-ng's initial 1 MiB configure probe before configuring at 16384.
++    cleaned = re.sub(r"(?m)^libusb: warning .*$", "", output)
++    cleaned = re.sub(r"(?m)^.*\[ERROR\]\s+Configure command NAKed\.\r?$", "", cleaned)
++    cleaned = re.sub(r"(?m)^.*\[WARN\]\s+Firehose configuration might have failed \(check logs\)\.\r?$", "", cleaned)
++    if result.returncode or re.search(r"\b(?:FAILED|ERROR)\b", cleaned, re.IGNORECASE):
+         msg = f"Command failed ({result.returncode}): {output.strip()}"
+         raise ValueError(msg)
+     return output.strip()
+diff --git a/overpressure/devicecli.py b/overpressure/devicecli.py
+index 6632c67..33b51f1 100644
+--- a/overpressure/devicecli.py
++++ b/overpressure/devicecli.py
+@@ -88,8 +88,13 @@ def run_dump(command: list[str], timeout: int = 60) -> str:
+         raise
+     except RuntimeError as exc:
+         raise process.CommandFailed(str(exc), "") from exc
+-    # macOS' libusb warns about transfers its caller retries and completes ("transfer error: timed out")
+-    if re.search(r"\b(?:FAILED|ERROR)\b", re.sub(r"(?m)^libusb: warning .*$", "", output), re.IGNORECASE):
++    # macOS' libusb warns about transfers its caller retries and completes ("transfer error: timed out").
++    # Lite Firehose loaders (prog_firehose_lite.elf, 16 KiB SRAM buffer) also NAK edl-ng's initial 1 MiB
++    # configure probe before succeeding at 16384 bytes ("Firehose configured for Memory: Ufs, MaxPayload: 16384").
++    cleaned = re.sub(r"(?m)^libusb: warning .*$", "", output)
++    cleaned = re.sub(r"(?m)^.*\[ERROR\]\s+Configure command NAKed\.\r?$", "", cleaned)
++    cleaned = re.sub(r"(?m)^.*\[WARN\]\s+Firehose configuration might have failed \(check logs\)\.\r?$", "", cleaned)
++    if re.search(r"\b(?:FAILED|ERROR)\b", cleaned, re.IGNORECASE):
+         msg = f"Command failed: {output[-800:]}"
+         raise process.CommandFailed(msg, output)
+     return output
+diff --git a/overpressure/qualcomm.py b/overpressure/qualcomm.py
+index 911a9db..18fb8a1 100644
+--- a/overpressure/qualcomm.py
++++ b/overpressure/qualcomm.py
+@@ -190,7 +190,8 @@ def edl_command(args: argparse.Namespace, *words: str, memory: str = "ufs") -> l
+             msg = "edl-ng requires its native executable via --edl"
+             raise ValueError(msg)
+         operation = {"r": "read-part", "w": "write-part", "dump-rawprogram": "dump-rawprogram"}[words[0]]
+-        return [executable(args.edl), "--memory", memory.capitalize(), "--loader", str(loader), operation, *words[1:]]
++        extra = ["--maxpayload", "16384"] if "lite" in loader.name.lower() else []
++        return [executable(args.edl), "--memory", memory.capitalize(), "--loader", str(loader), *extra, operation, *words[1:]]
+     # Windows Git checkouts may materialize edlclient's entrypoint symlink as
+     # plain text. Calling its top-level script avoids that broken entrypoint.
+     if args.edl_script:
+@@ -480,7 +481,8 @@ def enter_edl(  # noqa: PLR0913  # adb and the serial, the runner and the clock,
+ 
+ def edl_ng(program: str | Path, loader: str | Path, *words: str | Path, memory: str = "Ufs") -> list[str | Path]:
+     """Return an edl-ng command line with the device's Firehose @p loader and storage type."""
+-    return [program, "--loader", loader, "--memory", memory, *words]
++    extra = ["--maxpayload", "16384"] if "lite" in Path(loader).name.lower() else []
++    return [program, "--loader", loader, "--memory", memory, *extra, *words]
+ 
+ 
+ #: edl-ng's words when the device in EDL mode gives it no answer it can place: its mode stays Unknown or Error,

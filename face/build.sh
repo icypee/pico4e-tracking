@@ -14,6 +14,8 @@ gcc -O2 -Wall -Wextra -Werror -std=c11 -pthread -I"$src" "$src/osc.c" "$src/tuni
 "$t-gcc" -O2 -fPIE -Wall -Wextra -Werror -std=gnu11 -I"$src" -nostdlib -fno-stack-protector -c "$src/worker.c" -o "$out/worker.o"
 "$t-gcc" -nostdlib -pie -Wl,--dynamic-linker=/system/bin/bootstrap/linker64 -Wl,-rpath-link,"$sys" \
     -Wl,--allow-shlib-undefined -Wl,--as-needed -o "$out/pico4e-eyeface-worker" "$out/worker.o" "$sys/libc.so" "$sys/libdl.so"
+"$t-gcc" -O2 -fPIC -Wall -Wextra -Werror -std=c11 -nostdlib -fno-stack-protector -shared -Wl,--allow-shlib-undefined \
+    -Wl,--as-needed -o "$out/libpico4e-snpe-shim.so" "$src/snpe_shim.c" "$sys/libc.so" "$sys/libdl.so"
 if "$t-readelf" --dyn-syms "$out/pico4e-eyeface-worker" | grep GLIBC; then echo "GLIBC symbol in the Bionic worker"; exit 1; fi
 cd "$src"
 "$t-gcc" -O2 -Wall -Wextra -std=gnu11 -I. daemon.c osc.c tuning.c -pthread -lm -o "$out/pico4e-eyefaced"
